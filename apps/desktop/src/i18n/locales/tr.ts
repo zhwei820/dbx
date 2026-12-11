@@ -542,7 +542,6 @@ export default withEnglishFallback({
     expand: "Kenar çubuğunu genişlet",
     filterByType: "Türe göre filtrele",
     showActiveConnectionsOnly: "Yalnızca etkin bağlantıları göster",
-    pinnedObjects: "Sabitlenen nesneler",
     activeConnectionsStatus: "Etkin bağlantılar: {count}",
     disconnectAllActiveConnections: "Tüm etkin bağlantıları kes",
     sortConnections: "Bağlantıları sırala",

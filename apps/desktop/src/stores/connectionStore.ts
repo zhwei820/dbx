@@ -45,7 +45,6 @@ import {
   migrateLegacyPinnedTreeNodeOrder,
   normalizePinnedTreeNodeOrder,
   orderItemsByPinnedTreeNodeOrder,
-  parseTreeNodePinKey,
   pinnedTreeNodeIdentityMatches,
   pinnedTreeNodeOrderKeyMatchesNode,
   removePinnedTreeNodesFromOrder,
@@ -2121,15 +2120,6 @@ export const useConnectionStore = defineStore("connection", () => {
     const loadedNode = findLoadedTreeNodeById(treeNodes.value, node);
     return !!loadedNode && isPinnedKeyPresent(loadedNode, pinnedTreeNodeIds.value);
   }
-
-  const pinnedSidebarObjects = computed(() =>
-    pinnedTreeNodeOrder.value.flatMap((key) => {
-      const identity = parseTreeNodePinKey(key);
-      const legacyNode = identity ? null : findLoadedTreeNodeById(treeNodes.value, key);
-      const entry = identity ?? (legacyNode ? treeNodePinIdentity(legacyNode) : null);
-      return entry?.database && (entry.type === "database" || entry.type === "table") ? [{ key, entry }] : [];
-    }),
-  );
 
   function isFixedPriorityTreeNode(node: TreeNode): boolean {
     if (node.type === "schema") {
@@ -5051,13 +5041,6 @@ export const useConnectionStore = defineStore("connection", () => {
     // Pinning is infrequent; synchronizing the loaded tree here also clears any
     // stale flags created by legacy unscoped ids without rebuilding metadata.
     syncPinnedTreeState(treeNodes.value);
-  }
-
-  function unpinSidebarObject(key: string) {
-    if (!pinnedTreeNodeIds.value.has(key)) return;
-    setPinnedTreeNodeOrder(pinnedTreeNodeOrder.value.filter((item) => item !== key));
-    syncPinnedTreeState(treeNodes.value);
-    persistPinnedTreeNodeIds();
   }
 
   function findPinnedTreeNodeLocation(nodes: TreeNode[], pinKey: string): { node: TreeNode; siblings: TreeNode[] } | null {
@@ -13219,8 +13202,6 @@ export const useConnectionStore = defineStore("connection", () => {
     ensureDatabaseCompatibilityMode,
     databaseCompatibilityModes,
     isTreeNodePinned,
-    pinnedSidebarObjects,
-    unpinSidebarObject,
     orderByPinnedTreeNodes,
     syncPinnedTreeState,
     toggleTreeNodePin,
