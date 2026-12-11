@@ -424,8 +424,8 @@ describe("EditorSettingsDialog shortcut scope grouping (behaviour)", () => {
     const crossBadge = () => shortcutsPane(host).querySelector<HTMLElement>('span[class*="border-warning/30"]');
     const conflictBadge = () => shortcutsPane(host).querySelector<HTMLElement>('span[class*="border-destructive/25"]');
 
-    // Debugger/quickOpen and bookmark navigation add informational cross-scope overlaps.
-    expect(crossBadge()!.textContent!.trim()).toBe("settings.shortcutCrossScopeBadge count=8");
+    // Completion navigation adds two informational Ctrl+P cross-scope overlaps.
+    expect(crossBadge()!.textContent!.trim()).toBe("settings.shortcutCrossScopeBadge count=10");
     expect(conflictBadge()).toBeNull();
 
     const search = shortcutsPane(host).querySelector<HTMLInputElement>('input[placeholder="settings.shortcutSearchPlaceholder"]')!;
@@ -448,7 +448,7 @@ describe("EditorSettingsDialog shortcut scope grouping (behaviour)", () => {
     search.value = "";
     search.dispatchEvent(new Event("input", { bubbles: true }));
     await flushAsyncUpdates();
-    expect(crossBadge()!.textContent!.trim()).toBe("settings.shortcutCrossScopeBadge count=8");
+    expect(crossBadge()!.textContent!.trim()).toBe("settings.shortcutCrossScopeBadge count=10");
   });
 
   it("scopes the red same-scope badge to the search results while the footer gate stays global", async () => {
@@ -483,5 +483,26 @@ describe("EditorSettingsDialog shortcut scope grouping (behaviour)", () => {
     await flushAsyncUpdates();
     expect(conflictBadge()).toBeNull();
     expect(hasFooterBlockerReason(host)).toBe(true);
+  });
+
+  it("displays the reverse Ctrl+Shift+Tab hint on tabSwitcher and matches it in shortcut search", async () => {
+    hoisted.shortcuts = defaults();
+    const host = await mountShortcutsTab();
+
+    const reverseHint = rowFor(host, "tabSwitcher").querySelector<HTMLElement>("[data-shortcut-reverse-hint]");
+    expect(reverseHint).not.toBeNull();
+    const reverseText = reverseHint!.textContent!.trim();
+    expect(reverseText).toContain("settings.shortcutTabSwitcherReverseHint");
+    const shortcutMatch = reverseText.match(/shortcut=(.+)$/);
+    expect(shortcutMatch?.[1]).toBeTruthy();
+
+    // Searching by the reverse shortcut (with or without spaces) finds tabSwitcher.
+    const search = shortcutsPane(host).querySelector<HTMLInputElement>('input[placeholder="settings.shortcutSearchPlaceholder"]')!;
+    const reverseDisplay = shortcutMatch![1]!;
+    search.value = reverseDisplay.replace(/\s+/g, "");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await flushAsyncUpdates();
+    const matchedIds = rows(host).map((row) => row.querySelector<HTMLInputElement>("input[data-shortcut-input]")!.dataset.shortcutInput!);
+    expect(matchedIds).toContain("tabSwitcher");
   });
 });

@@ -176,6 +176,7 @@ vi.mock("@/lib/table/tableEditing", () => ({
   },
   usesSyntheticRowIdKey: () => false,
   shouldIncludeSyntheticRowId: () => mocks.includeSyntheticRowId,
+  postgresTupleLocatorUnsupportedEngine: () => false,
 }));
 vi.mock("@/lib/table/tableOpenPageLimit", () => ({ tableOpenPageLimit: () => 100 }));
 // canAutoRefreshReopenedDataTab 用真实实现（重开自动刷新的前置条件即被测行为）

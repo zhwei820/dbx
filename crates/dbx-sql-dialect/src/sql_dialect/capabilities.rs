@@ -6,6 +6,7 @@ pub enum TablePaginationStrategy {
     FetchFirst,
     Db2FetchFirst,
     SqlServerTop,
+    TeradataTop,
     IrisTop,
     InformixFirst,
     FirebirdRows,
@@ -63,6 +64,7 @@ pub fn is_schema_aware(database_type: DatabaseType) -> bool {
             | DatabaseType::Db2
             | DatabaseType::Informix
             | DatabaseType::Tdengine
+            | DatabaseType::Cnosdb
             | DatabaseType::Xugu
             | DatabaseType::Sqlite
             | DatabaseType::DuckDb
@@ -101,10 +103,10 @@ pub fn uses_synthetic_row_id(database_type: Option<DatabaseType>) -> bool {
     uses_oracle_row_id(database_type) || uses_xugu_row_id(database_type) || uses_postgres_ctid(database_type)
 }
 
-/// Oracle 系方言不支持 `INSERT ... VALUES (...), (...)` 多行语法，
+/// Oracle 系方言和 SAP HANA 不支持 `INSERT ... VALUES (...), (...)` 多行语法，
 /// 复制为 INSERT 与导出 INSERT 都需按行生成单条语句。
 pub fn uses_single_row_insert_statements(database_type: DatabaseType) -> bool {
-    matches!(database_type, DatabaseType::Oracle | DatabaseType::OceanbaseOracle)
+    matches!(database_type, DatabaseType::Oracle | DatabaseType::OceanbaseOracle | DatabaseType::SapHana)
 }
 
 pub fn pagination_strategy(database_type: Option<DatabaseType>, context: PaginationContext) -> TablePaginationStrategy {
@@ -153,10 +155,24 @@ pub fn pagination_strategy(database_type: Option<DatabaseType>, context: Paginat
         Some(DatabaseType::Db2) => TablePaginationStrategy::Db2FetchFirst,
         Some(DatabaseType::SqlServer) => TablePaginationStrategy::SqlServerTop,
         Some(DatabaseType::Iris) => TablePaginationStrategy::IrisTop,
+        // Teradata's ANSI dialect has no LIMIT: it takes either `TOP n` or
+        // `SAMPLE n` (quality-dependent). TOP with an ORDER BY keeps a stable
+        // prefix, matching the previous SQL Server behaviour.
+        Some(DatabaseType::Teradata) => TablePaginationStrategy::TeradataTop,
         Some(DatabaseType::Informix | DatabaseType::Gbase8s) => TablePaginationStrategy::InformixFirst,
         Some(DatabaseType::Firebird) => TablePaginationStrategy::FirebirdRows,
         Some(DatabaseType::OceanbaseOracle) => TablePaginationStrategy::Rownum,
         Some(DatabaseType::Questdb) => TablePaginationStrategy::QuestDbLimit,
+        // Trino (and PrestoSQL, same grammar) only accepts OFFSET before the row
+        // limit, so `LIMIT n OFFSET m` is a syntax error and every table data
+        // page after the first fails (#15231). `OFFSET m ROWS FETCH FIRST n ROWS
+        // ONLY` is accepted. User queries keep their current path: the statement
+        // is sent unchanged and later pages come from the result session.
+        Some(DatabaseType::Trino | DatabaseType::PrestoSql)
+            if matches!(context, PaginationContext::TablePreview | PaginationContext::BoundedRead) =>
+        {
+            TablePaginationStrategy::FetchFirst
+        }
         _ => TablePaginationStrategy::LimitOffset,
     }
 }

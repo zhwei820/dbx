@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import DataGridCellDetailTextPreview from "@/components/grid/DataGridCellDetailTextPreview.vue";
+import DataGridLargeValuePreviewHint from "@/components/grid/DataGridLargeValuePreviewHint.vue";
 import DataGridValueTransform from "@/components/grid/DataGridValueTransform.vue";
 import { computed, ref, toRef } from "vue";
-import { Code2, Copy, Download, Eye, FileDiff, FileUp, Pencil, X } from "@lucide/vue";
+import { Code2, Copy, Download, Eye, FileDiff, FileUp, Pencil, RotateCcw, X } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -38,6 +39,8 @@ const props = defineProps<{
   importBinaryValue: (detail: DataGridCellDetail | null) => void | Promise<void>;
   openImagePreview: (src: string, title: string) => void;
   canCopySqlCondition: () => boolean;
+  canRevert?: boolean;
+  revertDisabled?: boolean;
   /** BLOB / BYTEA 文本预览与编辑写回一致，在 MySQL / Oracle（含 OceanBase-Oracle）或 PostgreSQL 连接开启。 */
   databaseType?: DatabaseType;
 }>();
@@ -56,6 +59,7 @@ const emit = defineEmits<{
   close: [];
   save: [];
   setNull: [];
+  revertCell: [];
   copyColumnName: [];
   copySqlCondition: [];
 }>();
@@ -238,7 +242,7 @@ defineExpose({ openSearch });
           ]"
           @dblclick="emit('startEdit')"
           >{{ presentedValuePreview }}</pre>
-        <div v-if="detail.isValuePreviewTruncated && !sideJsonView" :style="transformOpen ? { display: 'none' } : null" :class="valueBesideImage ? 'col-start-1' : ''" class="text-[11px] text-muted-foreground">{{ t("grid.largeValuePreviewHint", { count: detail.rawValuePreview.length }) }}</div>
+        <DataGridLargeValuePreviewHint v-if="detail.isValuePreviewTruncated && !sideJsonView" :detail="detail" :style="transformOpen ? { display: 'none' } : null" :class="valueBesideImage ? 'col-start-1' : ''" />
         <div v-if="!editing && timestampPreview" :style="transformOpen ? { display: 'none' } : null" data-int64-timestamp-preview class="grid gap-x-3 gap-y-1 rounded border bg-muted/20 p-2 sm:grid-cols-[auto_1fr]">
           <div class="text-muted-foreground">UTC+0</div>
           <div class="dbx-data-grid-value-font break-all">{{ timestampPreview.utc }}</div>
@@ -254,6 +258,7 @@ defineExpose({ openSearch });
       </div>
       <div class="min-w-0 flex flex-wrap gap-1" :class="panelIsBottom ? 'ml-auto justify-end' : 'flex-col'">
         <Button v-if="detail.isEditable && !(detail.isNull ?? detail.value === null)" variant="ghost" size="sm" class="h-6 justify-start text-xs" @click="emit('setNull')"><X class="w-3 h-3 mr-2" />{{ t("grid.setNull") }}</Button
+        ><Button v-if="detail.isEditable && canRevert" variant="ghost" size="sm" class="h-6 justify-start text-xs" :disabled="revertDisabled" @click="emit('revertCell')"><RotateCcw class="w-3 h-3 mr-2" />{{ t("grid.revertCell") }}</Button
         ><Button variant="ghost" size="sm" class="h-6 justify-start text-xs" @click="emit('copyColumnName')"><Copy class="w-3 h-3 mr-2" />{{ t("grid.copyColumnName") }}</Button
         ><Button variant="ghost" size="sm" class="h-6 justify-start text-xs" :disabled="!canCopySqlCondition()" @click="emit('copySqlCondition')"><Code2 class="w-3 h-3 mr-2" />{{ t("grid.copySqlCondition") }}</Button>
       </div>

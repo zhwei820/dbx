@@ -9,6 +9,11 @@ overrides:
   '@lezer/common': 1.5.5
   '@codemirror/view': 6.43.0
 
+patchedDependencies:
+  '@codemirror/lang-sql@6.10.0':
+    hash: 4e50e9daa17fb62aea661ed41d8846dc3a8d246edf244dc51f65754d348bd08b
+    path: patches/codemirror-lang-sql-6.10.0.patch
+
 importers:
 
   .:
@@ -29,8 +34,8 @@ importers:
         specifier: ^6.0.2
         version: 6.0.2
       '@codemirror/lang-sql':
-        specifier: ^6.10.0
-        version: 6.10.0
+        specifier: 6.10.0
+        version: 6.10.0(patch_hash=4e50e9daa17fb62aea661ed41d8846dc3a8d246edf244dc51f65754d348bd08b)
       '@codemirror/lang-xml':
         specifier: ^6.1.0
         version: 6.1.0
@@ -178,6 +183,12 @@ importers:
       fast-xml-parser:
         specifier: ^5.11.1
         version: 5.12.0
+      fflate:
+        specifier: 0.8.2
+        version: 0.8.2
+      jsonc-parser:
+        specifier: 3.3.1
+        version: 3.3.1
       leaflet:
         specifier: ^1.9.4
         version: 1.9.4
@@ -309,23 +320,23 @@ importers:
   packages/cli:
     optionalDependencies:
       '@dbx-app/cli-darwin-arm64':
-        specifier: 0.4.143
-        version: 0.4.143
+        specifier: 0.4.151
+        version: 0.4.151
       '@dbx-app/cli-darwin-x64':
-        specifier: 0.4.143
-        version: 0.4.143
+        specifier: 0.4.151
+        version: 0.4.151
       '@dbx-app/cli-linux-arm64-gnu':
-        specifier: 0.4.143
-        version: 0.4.143
+        specifier: 0.4.151
+        version: 0.4.151
       '@dbx-app/cli-linux-x64-gnu':
-        specifier: 0.4.143
-        version: 0.4.143
+        specifier: 0.4.151
+        version: 0.4.151
       '@dbx-app/cli-win32-arm64':
-        specifier: 0.4.143
-        version: 0.4.143
+        specifier: 0.4.151
+        version: 0.4.151
       '@dbx-app/cli-win32-x64':
-        specifier: 0.4.143
-        version: 0.4.143
+        specifier: 0.4.151
+        version: 0.4.151
 
   packages/cli-darwin-arm64: {}
 
@@ -357,23 +368,23 @@ importers:
         version: 4.1.12(@types/node@22.20.5)(@vitest/coverage-v8@4.1.12)(happy-dom@20.10.6)(vite@8.3.5(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(stylus@0.57.0)(tsx@4.23.15)(yaml@2.9.1))
     optionalDependencies:
       '@dbx-app/mcp-darwin-arm64':
-        specifier: 0.4.143
-        version: 0.4.143
+        specifier: 0.4.151
+        version: 0.4.151
       '@dbx-app/mcp-darwin-x64':
-        specifier: 0.4.143
-        version: 0.4.143
+        specifier: 0.4.151
+        version: 0.4.151
       '@dbx-app/mcp-linux-arm64-gnu':
-        specifier: 0.4.143
-        version: 0.4.143
+        specifier: 0.4.151
+        version: 0.4.151
       '@dbx-app/mcp-linux-x64-gnu':
-        specifier: 0.4.143
-        version: 0.4.143
+        specifier: 0.4.151
+        version: 0.4.151
       '@dbx-app/mcp-win32-arm64':
-        specifier: 0.4.143
-        version: 0.4.143
+        specifier: 0.4.151
+        version: 0.4.151
       '@dbx-app/mcp-win32-x64':
-        specifier: 0.4.143
-        version: 0.4.143
+        specifier: 0.4.151
+        version: 0.4.151
 
   packages/mcp-win32-arm64: {}
 
@@ -388,23 +399,23 @@ importers:
   packages/plugin-cli:
     optionalDependencies:
       '@dbx-app/plugin-cli-darwin-arm64':
-        specifier: 0.1.10
-        version: 0.1.10
+        specifier: 0.1.11
+        version: 0.1.11
       '@dbx-app/plugin-cli-darwin-x64':
-        specifier: 0.1.10
-        version: 0.1.10
+        specifier: 0.1.11
+        version: 0.1.11
       '@dbx-app/plugin-cli-linux-arm64-gnu':
-        specifier: 0.1.10
-        version: 0.1.10
+        specifier: 0.1.11
+        version: 0.1.11
       '@dbx-app/plugin-cli-linux-x64-gnu':
-        specifier: 0.1.10
-        version: 0.1.10
+        specifier: 0.1.11
+        version: 0.1.11
       '@dbx-app/plugin-cli-win32-arm64':
-        specifier: 0.1.10
-        version: 0.1.10
+        specifier: 0.1.11
+        version: 0.1.11
       '@dbx-app/plugin-cli-win32-x64':
-        specifier: 0.1.10
-        version: 0.1.10
+        specifier: 0.1.11
+        version: 0.1.11
 
   packages/plugin-cli-darwin-arm64: {}
 
@@ -544,116 +555,116 @@ packages:
   '@codemirror/view@6.43.0':
     resolution: {integrity: sha512-V7ZCLQO3Jus9hzh2jVCCPW3mO4IBMr43O37PqSUYautJSnnJF41YlgLw21x0fLJTYvJ+Vkm6Gp+qKGH9pltgXA==}
 
-  '@dbx-app/cli-darwin-arm64@0.4.143':
-    resolution: {integrity: sha512-aNvCJWfYd1NOaPwN3TFnL4tFW/WC7usdBf50hUF1jk9cAqo6AV3IO0Iuu9nQ4SWG461s3RzqTTIRVwC9ICIySQ==}
+  '@dbx-app/cli-darwin-arm64@0.4.151':
+    resolution: {integrity: sha512-zZjObetXSBcBbx4DRUs9bUp42DBl67MaVYKX7B1CFtR/+Y7QHl7sA4AIjrfKVlzh2Fax+3Pbg89Lsm1vqoxBXg==}
     cpu: [arm64]
     os: [darwin]
     hasBin: true
 
-  '@dbx-app/cli-darwin-x64@0.4.143':
-    resolution: {integrity: sha512-p/8ahKVLE2NBOWvcAzLaoOsWyHA/yI4Ap56gW8UOwUWlLFx4E1Fx09hJBXGlShcO/mlWGD3gar+thK+5SjGZlA==}
+  '@dbx-app/cli-darwin-x64@0.4.151':
+    resolution: {integrity: sha512-AVG2iMiYBfIM5uky4axujaXq4E9a1ji5alCUij7FVpq/tGdQr9BZugRTNAhGdtfvJDZBOyCMDYzFBhjxdmTkVA==}
     cpu: [x64]
     os: [darwin]
     hasBin: true
 
-  '@dbx-app/cli-linux-arm64-gnu@0.4.143':
-    resolution: {integrity: sha512-lMPpofFl/dQ753g754h1NdWJHJdAOac365Exfdtw/MDjD+doy9y6AE5ZtYXeCirTiUQr6vOh/A9v3qLgmhsVJQ==}
+  '@dbx-app/cli-linux-arm64-gnu@0.4.151':
+    resolution: {integrity: sha512-lQ7fDx/lmFW3VVIsBFpUrrfTinvPYpzYMZtpNzE6N5ckKJ+8Oy+0w8Nw6cYDbBR4P0XC43yPQGltO02Y7lmq0Q==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
     hasBin: true
 
-  '@dbx-app/cli-linux-x64-gnu@0.4.143':
-    resolution: {integrity: sha512-PEeGFFBMXMwjB8XPN+3DeoQhpn7g1lZS2eV/wh5ZQZQU/MWghYUIpIxSkv51516Vk3SltexfNw3GQEgbsj68dg==}
+  '@dbx-app/cli-linux-x64-gnu@0.4.151':
+    resolution: {integrity: sha512-uYgxm7BWs0dFp1qtHWtCdqbVAVgFpIoWrm/ClbkvwAsmBToUP5QG6ky94GDEV6jpQUjhyEQBaZYl+yr+u0lpOA==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
     hasBin: true
 
-  '@dbx-app/cli-win32-arm64@0.4.143':
-    resolution: {integrity: sha512-EsZ9x7kw/+dFE3TZ2G5+4OclT01LpYfQZqRnS1YKJyxMnz93ufjX1WALsSEdf5uxly/PzkmjAlGlr03FzFstlg==}
+  '@dbx-app/cli-win32-arm64@0.4.151':
+    resolution: {integrity: sha512-hpEwjxDqvpp6tZAHAM6o9UVABd/of6oZQWdprUDfVGVEjpUN4zVBXfuisnu8Mtj2gMgvLrcq4uI8gw4lMo6eMA==}
     cpu: [arm64]
     os: [win32]
     hasBin: true
 
-  '@dbx-app/cli-win32-x64@0.4.143':
-    resolution: {integrity: sha512-kwdr4UZjTuGjZxhgX2fUk5o0p+9JYb3ure1+s3e579BWxqpzaI73p1kJ0XE6lQfdaEGAYMnB8WDDC9skq7Xspg==}
+  '@dbx-app/cli-win32-x64@0.4.151':
+    resolution: {integrity: sha512-DQtdb7LAwbPeCNOkc0mXZDe0RQAAbBVUneTgELvjHVlhkvhEDk8xD5WkHkbNOrbTps/WcVh9ygVuiue7biz9dA==}
     cpu: [x64]
     os: [win32]
     hasBin: true
 
-  '@dbx-app/mcp-darwin-arm64@0.4.143':
-    resolution: {integrity: sha512-LRVHsSE+ORfLa1oR25JEZB6IdAiEV8iblsKeHuRwYV7tcbOsHvTxu9cJabDYgS+gJ/DKWIQfnE2N3DpdrwgUTQ==}
+  '@dbx-app/mcp-darwin-arm64@0.4.151':
+    resolution: {integrity: sha512-mYjUFqpNUQwL08n/B7G2Wxao0fcv05uRq1IVRiSuHkjEmVV8OO6DSEIYRWK2nuvGORE8dVmaZxO275cfz5lzgQ==}
     cpu: [arm64]
     os: [darwin]
     hasBin: true
 
-  '@dbx-app/mcp-darwin-x64@0.4.143':
-    resolution: {integrity: sha512-NWNUCFPp8id8qz+kh0xl/VJ9xLKmtq4JjUE+4m9bw3kLCnFNbBshfh8++5j1l542pB1d4I2zIaucV2IB8AJMvg==}
+  '@dbx-app/mcp-darwin-x64@0.4.151':
+    resolution: {integrity: sha512-CR/L+7j5G7tyCmYJeDCbeJ7ouXLw6UYF92vgKtR1U+s4mFTTOSaZISyRkEYLJr0KqMyvc9+wVO7Zq2L8sS1wlw==}
     cpu: [x64]
     os: [darwin]
     hasBin: true
 
-  '@dbx-app/mcp-linux-arm64-gnu@0.4.143':
-    resolution: {integrity: sha512-NGJunkSAhskKeuW6IcObOxRXzNqE8e90evrd4uzQrdvxx1bMEToM+mA6aNehA5a1CxP6yhEueISTCOr3Naw//g==}
+  '@dbx-app/mcp-linux-arm64-gnu@0.4.151':
+    resolution: {integrity: sha512-Ulz9Kk3zTyhcr4FYPaNBEZGyzUCI6iHN+hReSDx+7CC8SW5YeEaarD9ZPcAe2AOvsYtC6OCwDrsVdRrLs5CoXA==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
     hasBin: true
 
-  '@dbx-app/mcp-linux-x64-gnu@0.4.143':
-    resolution: {integrity: sha512-4jq0LppZgzI0l0M66+CUUWttsE1oL/1kb+d5Kad1VKt4djtBzaZrnv9HOYoYg9aPfbz23aAb6oWJy58zPqeuUw==}
+  '@dbx-app/mcp-linux-x64-gnu@0.4.151':
+    resolution: {integrity: sha512-M3nLUNikydVGN8sotxtwoH8WG9UciQQIT/ZtxPIGtX0uVJkNs/tr1zZF2s35Khp4Hj8p+7YRja8WH5KKfdM//g==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
     hasBin: true
 
-  '@dbx-app/mcp-win32-arm64@0.4.143':
-    resolution: {integrity: sha512-52G/6tzH58OumT8nDXnXsPY2liiDFQgL8wRQeKdNQiLk++PlboP/hQ782l/uNGeOjQ5jxWt0uOcCdeyH0ObUsA==}
+  '@dbx-app/mcp-win32-arm64@0.4.151':
+    resolution: {integrity: sha512-7/51dZBKP18x+9PMijeEmrfthOyoMQi2pyKU/4BhiBOj2+y9Hj0VmxwmoaBYrEczs23BcVdvpss2Hkq4I30ToA==}
     cpu: [arm64]
     os: [win32]
     hasBin: true
 
-  '@dbx-app/mcp-win32-x64@0.4.143':
-    resolution: {integrity: sha512-2QtA93d0J2aQQNccLFe54ELeo8jT/lrR6AnMLO5Xcp23NlUFbW+3FWXpazGrr4DDOZC9Qe0tV7YkIJqgcdklAg==}
+  '@dbx-app/mcp-win32-x64@0.4.151':
+    resolution: {integrity: sha512-VdX/IFyPjSLeZaW5InPAUlPE27L6wfb/G4VdvCcxegxuWHQWs2Dq0IjnmsS0kqVMrkOZObuPXFCBL1o/7cHKWw==}
     cpu: [x64]
     os: [win32]
     hasBin: true
 
-  '@dbx-app/plugin-cli-darwin-arm64@0.1.10':
-    resolution: {integrity: sha512-LMZG70qgN7izqKSzXMtWqJ345JlSLxjiNrKcYExQR8EB6K9FGWkE0+5Ub9qnrNszftTziLI4X9eyycpwpRITkQ==}
+  '@dbx-app/plugin-cli-darwin-arm64@0.1.11':
+    resolution: {integrity: sha512-QfzGnXgWvcs77NiWvxu1swUv/nRbvA96dLGo1LsdFrxKppZx27pSvawrD9KLTVnnxqEeEt2lEh/IHzCw/kQN3A==}
     cpu: [arm64]
     os: [darwin]
     hasBin: true
 
-  '@dbx-app/plugin-cli-darwin-x64@0.1.10':
-    resolution: {integrity: sha512-PD4G0F7Y/Hbp92P4+847CF+pkcCN4lTs7xo4wgFeF8/BqUoR6hFhbeVWefCerI8F7rsaTcIFgPIfua76mKER5g==}
+  '@dbx-app/plugin-cli-darwin-x64@0.1.11':
+    resolution: {integrity: sha512-MEhtlzGjOn43q8IbKTPdXYu5/R4unRboi0M8QqIpRMZ+wx7oD2Gcm/GIw2yzROyxYRRzf6XhtwdspFRAg5mkwQ==}
     cpu: [x64]
     os: [darwin]
     hasBin: true
 
-  '@dbx-app/plugin-cli-linux-arm64-gnu@0.1.10':
-    resolution: {integrity: sha512-qD5uCjMBw5/VHuiLsKeq3zMSJDhrNQgCWsWeMXa/xF9IgRI2IsD9pXkOW2nIP/ExM0R09J2j1PF9TwrmVR1T/A==}
+  '@dbx-app/plugin-cli-linux-arm64-gnu@0.1.11':
+    resolution: {integrity: sha512-trAl7ypAGZb1L9d1FcY2oE83GWY/5Hk8qXGN+8rKoWlkc5ui50Sn+A5eQ6qSFNMADA3+/KlGp1e26538LGUMMQ==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
     hasBin: true
 
-  '@dbx-app/plugin-cli-linux-x64-gnu@0.1.10':
-    resolution: {integrity: sha512-pnBkz50sbfdey/rUqcxqq8p07hXRmobN1nzJWj0hmsmGQ82FcohE8v2uFgKdrjNXyL43D3IMX7CXOJmjvMiHJg==}
+  '@dbx-app/plugin-cli-linux-x64-gnu@0.1.11':
+    resolution: {integrity: sha512-+41pjZnYggz5PzkV7i3oy9szRScdx8ZAT673wDRqX3B9wCH7e7oOjj9bPSCwRNKM1ys0VRvFz7czqoNv632sxA==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
     hasBin: true
 
-  '@dbx-app/plugin-cli-win32-arm64@0.1.10':
-    resolution: {integrity: sha512-NchmmwP8PalZ0iys7ezkSf+Flpfq02tTCkjp4l7LGkD7KaiOax0F/SiZBjxn/9QHQ2bNBi1BMlzdA9K+HAK4cw==}
+  '@dbx-app/plugin-cli-win32-arm64@0.1.11':
+    resolution: {integrity: sha512-tr6vpn5VdB9p5Q9rzVt5OknUVeOuCeIO8cEoE/QGoWXLB2I8ykhfEcRGTdkEqiblOMBgCcthhljjm/jpDtnLpA==}
     cpu: [arm64]
     os: [win32]
     hasBin: true
 
-  '@dbx-app/plugin-cli-win32-x64@0.1.10':
-    resolution: {integrity: sha512-oTYcpVdfh6EAUdUa6n7ns4YM+LPQNJAumE/UuTbDyo3aHjNhrnzaZujENy8wU+A7notCbIlAu26cKzADJDS38g==}
+  '@dbx-app/plugin-cli-win32-x64@0.1.11':
+    resolution: {integrity: sha512-6ecjQasuy8UoF+yKlt0TyWINDXp6p6+17tSL9jzDODGGZTeTo3A0esnoKHHkKyzQmZh4qekHBwAXfWFVjMX9SQ==}
     cpu: [x64]
     os: [win32]
     hasBin: true
@@ -2549,6 +2560,9 @@ packages:
       picomatch:
         optional: true
 
+  fflate@0.8.2:
+    resolution: {integrity: sha512-cPJU47OaAoCbg0pBvzsgpTPhmhqI5eJjh/JIu8tPj5q+T7iLvW/JAYUqmE7KOB4R1ZyEhzBaIQpQpardBF5z8A==}
+
   file-entry-cache@8.0.0:
     resolution: {integrity: sha512-XXTUwCvisa5oacNGRP9SfNtYBNAMi+RPwBFmblZEF7N7swHYQS6/Zfk7SRwx4D5j3CH211YNRco1DEMNVfZCnQ==}
     engines: {node: '>=16.0.0'}
@@ -2856,6 +2870,9 @@ packages:
 
   json-stable-stringify-without-jsonify@1.0.1:
     resolution: {integrity: sha512-Bdboy+l7tA3OGW6FjyFHWkP5LuByj1Tk33Ljyq0axyzdk9//JSi2u3fP1QSmd1KNwq6VOKYGlAu87CisVir6Pw==}
+
+  jsonc-parser@3.3.1:
+    resolution: {integrity: sha512-HUgH65KyejrUFPvHFPbqOY0rsFip3Bo5wb4ngvdi1EpCYWUQDC5V+Y7mZws+DLkr4M//zQJoanu1SP+87Dv1oQ==}
 
   jsonfile@6.2.1:
     resolution: {integrity: sha512-zwOTdL3rFQ/lRdBnntKVOX6k5cKJwEc1HdilT71BWEu7J41gXIB2MRp+vxduPSwZJPWBxEzv4yH1wYLJGUHX4Q==}
@@ -4151,7 +4168,7 @@ snapshots:
       '@codemirror/language': 6.13.1
       '@lezer/json': 1.0.3
 
-  '@codemirror/lang-sql@6.10.0':
+  '@codemirror/lang-sql@6.10.0(patch_hash=4e50e9daa17fb62aea661ed41d8846dc3a8d246edf244dc51f65754d348bd08b)':
     dependencies:
       '@codemirror/autocomplete': 6.20.4
       '@codemirror/language': 6.13.1
@@ -4225,58 +4242,58 @@ snapshots:
       style-mod: 4.1.4
       w3c-keyname: 2.2.8
 
-  '@dbx-app/cli-darwin-arm64@0.4.143':
+  '@dbx-app/cli-darwin-arm64@0.4.151':
     optional: true
 
-  '@dbx-app/cli-darwin-x64@0.4.143':
+  '@dbx-app/cli-darwin-x64@0.4.151':
     optional: true
 
-  '@dbx-app/cli-linux-arm64-gnu@0.4.143':
+  '@dbx-app/cli-linux-arm64-gnu@0.4.151':
     optional: true
 
-  '@dbx-app/cli-linux-x64-gnu@0.4.143':
+  '@dbx-app/cli-linux-x64-gnu@0.4.151':
     optional: true
 
-  '@dbx-app/cli-win32-arm64@0.4.143':
+  '@dbx-app/cli-win32-arm64@0.4.151':
     optional: true
 
-  '@dbx-app/cli-win32-x64@0.4.143':
+  '@dbx-app/cli-win32-x64@0.4.151':
     optional: true
 
-  '@dbx-app/mcp-darwin-arm64@0.4.143':
+  '@dbx-app/mcp-darwin-arm64@0.4.151':
     optional: true
 
-  '@dbx-app/mcp-darwin-x64@0.4.143':
+  '@dbx-app/mcp-darwin-x64@0.4.151':
     optional: true
 
-  '@dbx-app/mcp-linux-arm64-gnu@0.4.143':
+  '@dbx-app/mcp-linux-arm64-gnu@0.4.151':
     optional: true
 
-  '@dbx-app/mcp-linux-x64-gnu@0.4.143':
+  '@dbx-app/mcp-linux-x64-gnu@0.4.151':
     optional: true
 
-  '@dbx-app/mcp-win32-arm64@0.4.143':
+  '@dbx-app/mcp-win32-arm64@0.4.151':
     optional: true
 
-  '@dbx-app/mcp-win32-x64@0.4.143':
+  '@dbx-app/mcp-win32-x64@0.4.151':
     optional: true
 
-  '@dbx-app/plugin-cli-darwin-arm64@0.1.10':
+  '@dbx-app/plugin-cli-darwin-arm64@0.1.11':
     optional: true
 
-  '@dbx-app/plugin-cli-darwin-x64@0.1.10':
+  '@dbx-app/plugin-cli-darwin-x64@0.1.11':
     optional: true
 
-  '@dbx-app/plugin-cli-linux-arm64-gnu@0.1.10':
+  '@dbx-app/plugin-cli-linux-arm64-gnu@0.1.11':
     optional: true
 
-  '@dbx-app/plugin-cli-linux-x64-gnu@0.1.10':
+  '@dbx-app/plugin-cli-linux-x64-gnu@0.1.11':
     optional: true
 
-  '@dbx-app/plugin-cli-win32-arm64@0.1.10':
+  '@dbx-app/plugin-cli-win32-arm64@0.1.11':
     optional: true
 
-  '@dbx-app/plugin-cli-win32-x64@0.1.10':
+  '@dbx-app/plugin-cli-win32-x64@0.1.11':
     optional: true
 
   '@dotenvx/dotenvx@2.38.2':
@@ -5977,6 +5994,8 @@ snapshots:
     optionalDependencies:
       picomatch: 4.0.7
 
+  fflate@0.8.2: {}
+
   file-entry-cache@8.0.0:
     dependencies:
       flat-cache: 4.0.1
@@ -6259,6 +6278,8 @@ snapshots:
   json-schema-typed@8.0.2: {}
 
   json-stable-stringify-without-jsonify@1.0.1: {}
+
+  jsonc-parser@3.3.1: {}
 
   jsonfile@6.2.1:
     dependencies:

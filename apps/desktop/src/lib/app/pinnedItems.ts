@@ -17,7 +17,18 @@ export type PinnedTreeNodeIdentity = {
 };
 
 const NATURAL_TREE_NODE_ORDER = Symbol("naturalTreeNodeOrder");
-type OrderedTreeNode = TreeNode & { [NATURAL_TREE_NODE_ORDER]?: number };
+const EXPLICIT_TREE_LAYOUT_ORDER = Symbol("explicitTreeLayoutOrder");
+type OrderedTreeNode = TreeNode & { [NATURAL_TREE_NODE_ORDER]?: number; [EXPLICIT_TREE_LAYOUT_ORDER]?: boolean };
+
+/** Display-only: survives proxy/spread operations but never enters metadata JSON. */
+export function markExplicitTreeLayoutOrder(nodes: TreeNode[], enabled: boolean): TreeNode[] {
+  for (const node of nodes) (node as OrderedTreeNode)[EXPLICIT_TREE_LAYOUT_ORDER] = enabled;
+  return nodes;
+}
+
+export function hasExplicitTreeLayoutOrder(nodes: readonly TreeNode[]): boolean {
+  return nodes.some((node) => (node as OrderedTreeNode)[EXPLICIT_TREE_LAYOUT_ORDER] === true);
+}
 
 const SIDEBAR_DATABASE_NODE_TYPES = new Set<TreeNode["type"]>(["database", "redis-db", "mongo-db", "vector-database"]);
 
@@ -274,17 +285,23 @@ function rememberNaturalTreeNodeOrder(nodes: readonly TreeNode[]): void {
 }
 
 export function orderPinnedTreeNodes(nodes: TreeNode[], pinnedOrder: readonly string[] = [], isFixedPriority: FixedTreeNodePriority = () => false): TreeNode[] {
+  // As inside virtual folders, explicit database layout order takes precedence
+  // over pin presentation. Pin flags are still synchronized by the caller.
+  if (hasExplicitTreeLayoutOrder(nodes)) return nodes;
   rememberNaturalTreeNodeOrder(nodes);
   const virtualGroups: TreeNode[] = [];
   const fixed: TreeNode[] = [];
   const pinned: TreeNode[] = [];
   const unpinned: TreeNode[] = [];
+  const trailingUtilities: TreeNode[] = [];
   const orderByKey = new Map(normalizePinnedTreeNodeOrder(pinnedOrder).map((key, index) => [key, index] as const));
 
   for (const node of nodes) {
     if (node.type === "table-vgroup") virtualGroups.push(node);
     else if (isFixedPriority(node)) fixed.push(node);
     else if (node.pinned) pinned.push(node);
+    // Queries can be added before metadata loads, but belong after the objects when unpinned.
+    else if (node.type === "saved-sql-root") trailingUtilities.push(node);
     else unpinned.push(node);
   }
 
@@ -305,7 +322,7 @@ export function orderPinnedTreeNodes(nodes: TreeNode[], pinnedOrder: readonly st
   let databaseIndex = 0;
   const orderedPinned = pinned.map((node) => (isSidebarDatabaseTreeNode(node) ? alphabeticalDatabases[databaseIndex++]! : node));
   unpinned.sort(naturalOrder);
-  return [...virtualGroups, ...fixed, ...orderedPinned, ...unpinned];
+  return [...virtualGroups, ...fixed, ...orderedPinned, ...unpinned, ...trailingUtilities];
 }
 
 function pinnedRankForNode(node: TreeNode, orderByKey: Map<string, number>): number | undefined {

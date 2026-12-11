@@ -285,6 +285,17 @@ fn maps_table_pagination_strategy_by_database_type() {
         TablePaginationStrategy::Rownum
     );
     assert_eq!(table_pagination_strategy(Some(DatabaseType::Jdbc)), TablePaginationStrategy::AgentMaxRows);
+    for trino_family in [DatabaseType::Trino, DatabaseType::PrestoSql] {
+        assert_eq!(table_pagination_strategy(Some(trino_family)), TablePaginationStrategy::FetchFirst);
+        assert_eq!(
+            pagination_strategy(Some(trino_family), PaginationContext::BoundedRead),
+            TablePaginationStrategy::FetchFirst
+        );
+        assert_eq!(
+            pagination_strategy(Some(trino_family), PaginationContext::UserQuery),
+            TablePaginationStrategy::LimitOffset
+        );
+    }
     // Both Spanner dialects support `LIMIT n OFFSET m`; pin the fallback.
     assert_eq!(table_pagination_strategy(Some(DatabaseType::Spanner)), TablePaginationStrategy::LimitOffset);
     assert_eq!(table_pagination_strategy(None), TablePaginationStrategy::LimitOffset);
@@ -298,16 +309,16 @@ fn keeps_teradata_user_queries_unrewritten_because_it_has_no_limit_clause() {
         pagination_strategy(Some(DatabaseType::Teradata), PaginationContext::UserQuery),
         TablePaginationStrategy::AgentMaxRows
     );
-    // Table previews and bounded reads are unchanged by this fix: they still ask
-    // for `LIMIT`, which Teradata cannot parse. Pinned here so the follow-up work
-    // is visible instead of silently assumed done.
+    // Table previews and bounded reads were pinned to `LimitOffset` when the user-query
+    // route landed; the pinned follow-up now pages them with `TOP n` / `ROW_NUMBER()`
+    // instead of the `LIMIT` Teradata cannot parse.
     assert_eq!(
         pagination_strategy(Some(DatabaseType::Teradata), PaginationContext::TablePreview),
-        TablePaginationStrategy::LimitOffset
+        TablePaginationStrategy::TeradataTop
     );
     assert_eq!(
         pagination_strategy(Some(DatabaseType::Teradata), PaginationContext::BoundedRead),
-        TablePaginationStrategy::LimitOffset
+        TablePaginationStrategy::TeradataTop
     );
 }
 
@@ -341,6 +352,28 @@ fn oscar_table_data_pages_use_one_limit_pagination_form_without_rownum() {
         "SELECT \"ID\", \"NAME\" FROM \"SYSDBA\".\"USERS\" ORDER BY \"ID\" ASC LIMIT 100 OFFSET 100;"
     );
     assert!(!second_page.to_ascii_uppercase().contains("ROWNUM"), "{second_page}");
+}
+
+#[test]
+fn trino_table_data_pages_put_offset_before_the_row_limit() {
+    // Trino and PrestoSQL reject `LIMIT n OFFSET m` ("mismatched input
+    // 'OFFSET'"), so page 2 of the table data grid failed (#15231).
+    for database_type in [DatabaseType::Trino, DatabaseType::PrestoSql] {
+        let options = TableDataSelectSqlOptions {
+            database_type: Some(database_type),
+            schema: Some("demo".to_string()),
+            table_name: "orders".to_string(),
+            limit: Some(100),
+            offset: Some(0),
+            ..Default::default()
+        };
+
+        let first_page = build_table_data_select_sql(options.clone());
+        assert_eq!(first_page, "SELECT * FROM \"demo\".\"orders\" FETCH FIRST 100 ROWS ONLY");
+
+        let second_page = build_table_data_select_sql(TableDataSelectSqlOptions { offset: Some(100), ..options });
+        assert_eq!(second_page, "SELECT * FROM \"demo\".\"orders\" OFFSET 100 ROWS FETCH FIRST 100 ROWS ONLY");
+    }
 }
 
 #[test]
@@ -1731,6 +1764,34 @@ fn iris_table_data_sql_quotes_only_delimited_object_names() {
 }
 
 #[test]
+fn tdengine_stable_data_tab_read_without_condition_returns_structure_only() {
+    let stable = |inject: bool, where_input: Option<&str>, table_type: &str| {
+        build_table_data_select_sql(TableDataSelectSqlOptions {
+            database_type: Some(DatabaseType::Tdengine),
+            schema: Some("test_db".to_string()),
+            table_name: "meters".to_string(),
+            table_type: Some(table_type.to_string()),
+            limit: Some(100),
+            where_input: where_input.map(str::to_string),
+            guard_unbounded_scan: inject,
+            ..Default::default()
+        })
+    };
+    // Data-tab read of a super table with no condition: no rows, so no full scan.
+    assert_eq!(stable(true, None, "STABLE"), "SELECT tbname, * FROM `test_db`.`meters` LIMIT 0;");
+    assert_eq!(stable(true, Some("  "), "SUPER TABLE"), "SELECT tbname, * FROM `test_db`.`meters` LIMIT 0;");
+    // A user-supplied condition restores the normal page.
+    assert_eq!(
+        stable(true, Some("location = 'beijing'"), "STABLE"),
+        "SELECT tbname, * FROM `test_db`.`meters` WHERE (location = 'beijing') LIMIT 100;"
+    );
+    // Sampling/export callers do not opt in and keep reading the table.
+    assert_eq!(stable(false, None, "STABLE"), "SELECT tbname, * FROM `test_db`.`meters` LIMIT 100;");
+    // Child and ordinary tables are bounded by their own data and stay unaffected.
+    assert_eq!(stable(true, None, "TABLE"), "SELECT * FROM `test_db`.`meters` LIMIT 100;");
+}
+
+#[test]
 fn builds_table_data_special_column_queries() {
     assert_eq!(
         build_table_data_select_sql(TableDataSelectSqlOptions {
@@ -2195,6 +2256,58 @@ fn oracle_view_later_pages_keep_rownum_pagination() {
 fn normalizes_where_input_with_multibyte_identifier_prefix() {
     assert_eq!(normalize_where_input(Some("`客户名称` = '示例客户'")), "`客户名称` = '示例客户'");
     assert_eq!(normalize_where_input(Some("WHERE `客户名称` = '示例客户';")), "`客户名称` = '示例客户'");
+}
+
+// #16555: the footer SQL is rebuilt from the statement that just ran, which already
+// carries the builder's `WHERE ( ... )` wrapper. Re-feeding that text must not nest a
+// second layer, so layers enclosing the whole predicate are dropped here.
+#[test]
+fn normalize_where_input_drops_parentheses_that_enclosed_the_whole_predicate() {
+    assert_eq!(normalize_where_input(Some("(api_param like '%C_TEST_112601%')")), "api_param like '%C_TEST_112601%'");
+    assert_eq!(normalize_where_input(Some("WHERE ((status = 4))")), "status = 4");
+    assert_eq!(normalize_where_input(Some(" ( status = 4 ) ; ")), "status = 4");
+}
+
+#[test]
+fn normalize_where_input_keeps_parentheses_that_are_not_redundant() {
+    // Only a group spanning the whole predicate is redundant.
+    assert_eq!(normalize_where_input(Some("(status = 4) AND (kind = 1)")), "(status = 4) AND (kind = 1)");
+    assert_eq!(normalize_where_input(Some("status IN (1, 2)")), "status IN (1, 2)");
+    assert_eq!(normalize_where_input(Some("(status = 4) OR kind = 1")), "(status = 4) OR kind = 1");
+    // An empty group carries no predicate to unwrap.
+    assert_eq!(normalize_where_input(Some("()")), "()");
+    // Unbalanced input is left exactly as typed.
+    assert_eq!(normalize_where_input(Some("(status = 4")), "(status = 4");
+    assert_eq!(normalize_where_input(Some("status = 4)")), "status = 4)");
+}
+
+#[test]
+fn normalize_where_input_ignores_parentheses_inside_literals_identifiers_and_comments() {
+    assert_eq!(normalize_where_input(Some("(note = '(x)' /* ) */)")), "note = '(x)' /* ) */");
+    assert_eq!(normalize_where_input(Some("(note = ')')")), "note = ')'");
+    assert_eq!(normalize_where_input(Some("(`a)` = 1)")), "`a)` = 1");
+    assert_eq!(normalize_where_input(Some("(\"a)\" = 1)")), "\"a)\" = 1");
+    assert_eq!(normalize_where_input(Some("([a)] = 1)")), "[a)] = 1");
+    assert_eq!(normalize_where_input(Some("(note = 'a''(b' )")), "note = 'a''(b'");
+    // A literal that only ends with a backslash still closes on its real quote.
+    assert_eq!(normalize_where_input(Some(r"(path = 'C:\dir\')")), r"path = 'C:\dir\'");
+}
+
+#[test]
+fn table_data_select_sql_does_not_nest_a_read_back_predicate() {
+    let options = TableDataSelectSqlOptions {
+        database_type: Some(DatabaseType::Mysql),
+        database: Some("zte_crm_eva_mobedeliver_db".to_string()),
+        table_name: "mobile_deliver_interface_log".to_string(),
+        where_input: Some("(api_param like '%C_TEST_112601%')".to_string()),
+        limit: Some(100),
+        ..Default::default()
+    };
+
+    assert_eq!(
+        build_table_data_select_sql_with_database(options, true),
+        "SELECT * FROM `zte_crm_eva_mobedeliver_db`.`mobile_deliver_interface_log` WHERE (api_param like '%C_TEST_112601%') LIMIT 100;"
+    );
 }
 
 // Grid saves re-quote the table identity carried by the query result. For
