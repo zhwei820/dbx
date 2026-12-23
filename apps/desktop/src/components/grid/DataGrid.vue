@@ -16525,8 +16525,15 @@ function copySubmenu(): ContextMenuItem {
       disabled: !copyPreferenceMenuItems.value.some((item) => !item.disabled && canCopyAdvancedFormat(item.value)),
     },
     defaultCopyPreferenceContextItem(),
-    { label: "", separator: true },
   ];
+  if (selectedCopyPreference.value === "smart") {
+    items.push({
+      label: t("grid.copyExtractorWithHeaders", { format: t("grid.copyExtractorSmart") }),
+      action: () => void copyWithExtractor("tsv-with-headers"),
+      disabled: !canCopyWithExtractor("tsv-with-headers"),
+    });
+  }
+  items.push({ label: "", separator: true });
   if (contextColumn.value) {
     items.push({ label: t("grid.copyCell"), action: copyCell });
   }
