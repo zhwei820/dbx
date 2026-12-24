@@ -34,6 +34,7 @@ import {
   UserRound,
   Copy,
   MessageSquareText,
+  Bot,
 } from "@lucide/vue";
 import { supportsInsertValueHints } from "@/lib/sql/insertValueHints";
 import { Button } from "@/components/ui/button";
@@ -69,6 +70,8 @@ import { useToast } from "@/composables/useToast";
 import type { QueryTab, ConnectionConfig } from "@/types/database";
 import type { MongoQueryLanguage } from "@/lib/mongo/mongoSql";
 import { isObjectDependencySection } from "@/lib/database/objectDependencyDetails";
+import { isTauriRuntime } from "@/lib/backend/tauriRuntime";
+import { hasClaudeTerminalSession, toggleClaudeTerminal, useClaudeTerminalDock } from "@/lib/terminal/claudeTerminalDock";
 import { connectionDetailRows } from "@/lib/connection/connectionDetailRows";
 import { findConnectionGroupPath } from "@/lib/sidebar/sidebarLayout";
 
@@ -640,6 +643,10 @@ async function changeCatalog(selectedCatalog: string) {
   }
 }
 
+const showClaudeTerminalButton = isTauriRuntime();
+const claudeTerminalDock = useClaudeTerminalDock();
+const claudeTerminalOpen = computed(() => claudeTerminalDock.visible && hasClaudeTerminalSession(props.activeTab.id));
+
 const connectionPickerRef = ref<InstanceType<typeof ConnectionTreeSelect> | null>(null);
 const connectionPickerOpen = ref(false);
 const databasePickerRef = ref<InstanceType<typeof SearchableSelect> | null>(null);
@@ -1080,6 +1087,23 @@ defineExpose({
       </div>
     </div>
     <div class="flex shrink-0 items-center gap-2">
+      <Tooltip v-if="showClaudeTerminalButton">
+        <TooltipTrigger as-child>
+          <Button
+            variant="ghost"
+            size="icon"
+            class="h-6 w-6"
+            :class="claudeTerminalOpen ? 'bg-orange-500/10 text-orange-600 hover:bg-orange-500/20 dark:text-orange-300' : 'text-orange-500/80 hover:bg-orange-500/10 hover:text-orange-600'"
+            :aria-label="t('claudeTerminal.toolbarTooltip')"
+            :aria-pressed="claudeTerminalOpen"
+            data-toolbar-claude-terminal
+            @click="toggleClaudeTerminal(activeTab.id)"
+          >
+            <Bot class="h-3.5 w-3.5" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{{ t("claudeTerminal.toolbarTooltip") }}</TooltipContent>
+      </Tooltip>
       <div class="flex shrink-0 items-center gap-1" :class="{ 'connection-required-prompt': connectionRequiredVisible }">
         <LightTooltip text="" :disabled="connectionPickerOpen || !activeConnectionDetailRows.length" side="bottom" :side-offset="6" :delay="250" :close-delay="80" surface="popover">
           <ConnectionTreeSelect

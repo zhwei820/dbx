@@ -282,6 +282,7 @@ const SqlFilesBookmarksDock = defineAsyncComponent(() => import("@/components/la
 const DriverStorePage = defineAsyncComponent(() => import("@/components/config/DriverStoreDialog.vue"));
 const PluginCenterPage = defineAsyncComponent(() => import("@/components/plugins/PluginContributionsPanel.vue"));
 const PluginBottomDock = defineAsyncComponent(() => import("@/components/plugins/PluginBottomDock.vue"));
+const ClaudeTerminalDock = defineAsyncComponent(() => import("@/components/terminal/ClaudeTerminalDock.vue"));
 const EditorSettingsPage = defineAsyncComponent(() => import("@/components/editor/EditorSettingsDialog.vue"));
 const TableCopyProgressDialog = defineAsyncComponent(() => import("@/components/objects/TableCopyProgressDialog.vue"));
 const UpdateDialog = defineAsyncComponent(() => import("@/components/layout/UpdateDialog.vue"));
@@ -6338,6 +6339,7 @@ onUnmounted(() => {
                 </div>
               </div>
               <PluginBottomDock v-if="!isDetachedWindowContext" />
+              <ClaudeTerminalDock v-if="isDesktop && !isDetachedWindowContext" />
             </div>
           </div>
 
