@@ -344,7 +344,7 @@ import {
   mcpWebBackendUrl,
   type McpHttpClientTab,
   type McpLaunchConfig,
-  preferMcpNativeLaunch,
+  mcpLaunchConfigFromStatus,
 } from "@/lib/mcp/mcpConfigTemplates";
 import { beginMcpStatusRequest, mcpUpdateAvailability } from "@/lib/mcp/mcpUpdateStatus";
 import { notifyComponentUpdatesChanged } from "@/lib/updates/componentUpdateEvents";
@@ -5763,21 +5763,7 @@ const mcpLaunchConfig = computed<McpLaunchConfig | undefined>(() => {
       },
     };
   }
-  const env = mcpStatus.value?.data_dir ? { DBX_DATA_DIR: mcpStatus.value.data_dir } : undefined;
-  if (mcpStatus.value?.native_bin_path) {
-    return preferMcpNativeLaunch({ command: "dbx-mcp-server", env }, mcpStatus.value.native_bin_path);
-  }
-  if (mcpStatus.value?.node_path && mcpStatus.value.script_path) {
-    return {
-      command: mcpStatus.value.node_path,
-      args: [mcpStatus.value.script_path],
-      env,
-    };
-  }
-  if (mcpStatus.value?.bin_path) {
-    return { command: mcpStatus.value.bin_path, env };
-  }
-  return env ? { command: "dbx-mcp-server", env } : undefined;
+  return mcpLaunchConfigFromStatus(mcpStatus.value);
 });
 
 const mcpJsonRecommendedConfig = computed(() => buildMcpJsonConfig(mcpLaunchConfig.value));
