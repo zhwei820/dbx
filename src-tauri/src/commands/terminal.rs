@@ -114,6 +114,11 @@ pub fn terminal_spawn(
     }
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
+    // Apps started from Finder/Dock usually have no locale; without one the
+    // shell and Claude Code fall back to ASCII and mangle CJK text.
+    if std::env::var_os("LANG").is_none() && std::env::var_os("LC_ALL").is_none() {
+        command.env("LANG", "en_US.UTF-8");
+    }
     for (key, value) in env.unwrap_or_default() {
         command.env(key, value);
     }

@@ -40,9 +40,19 @@ const activeTab = computed(() => queryStore.tabs.find((tab) => tab.id === queryS
 const activeSession = computed(() => dock.sessions.find((session) => session.tabId === activeTab.value?.id));
 const canOpenForActiveTab = computed(() => !!activeTab.value && (activeTab.value.mode === "query" || activeTab.value.mode === "data"));
 
-function setViewRef(tabId: string, element: unknown) {
-  if (element) views.set(tabId, element as InstanceType<typeof ClaudeTerminalView>);
-  else views.delete(tabId);
+// Keyed by mount (tab + generation): on restart the outgoing view's null ref
+// can arrive after the incoming view registered.
+function viewKey(session: { tabId: string; generation: number }): string {
+  return `${session.tabId}:${session.generation}`;
+}
+
+function activeView() {
+  return activeSession.value ? views.get(viewKey(activeSession.value)) : undefined;
+}
+
+function setViewRef(key: string, element: unknown) {
+  if (element) views.set(key, element as InstanceType<typeof ClaudeTerminalView>);
+  else views.delete(key);
 }
 
 // A closed query tab takes its terminal (and the shell/claude process) with it.
@@ -57,9 +67,9 @@ watch(
 watch(
   () => dock.visible,
   async (visible) => {
-    if (!visible || !activeSession.value) return;
+    if (!visible) return;
     await nextTick();
-    views.get(activeSession.value.tabId)?.focus();
+    activeView()?.focus();
   },
 );
 
@@ -68,7 +78,7 @@ async function refreshContext() {
   if (!session || refreshing.value) return;
   refreshing.value = true;
   try {
-    await views.get(session.tabId)?.refreshContext();
+    await activeView()?.refreshContext();
     toast(t("claudeTerminal.contextRefreshed"));
   } catch (error) {
     toast(error instanceof Error ? error.message : String(error), 4000);
@@ -142,9 +152,9 @@ function revealContextDir() {
     </div>
     <div class="relative min-h-0 flex-1">
       <!-- v-show keeps every tab's terminal (and its scrollback) alive while switching tabs. -->
-      <div v-for="session in dock.sessions" v-show="session.tabId === activeTab?.id" :key="`${session.tabId}:${session.generation}`" class="absolute inset-0">
+      <div v-for="session in dock.sessions" v-show="session.tabId === activeTab?.id" :key="viewKey(session)" class="absolute inset-0">
         <ClaudeTerminalView
-          :ref="(element) => setViewRef(session.tabId, element)"
+          :ref="(element) => setViewRef(viewKey(session), element)"
           :tab-id="session.tabId"
           :active="dock.visible && session.tabId === activeTab?.id"
           @context-dir="contextDirs[session.tabId] = $event"
