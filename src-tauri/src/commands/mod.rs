@@ -24,6 +24,7 @@ pub mod external_db;
 pub mod external_spreadsheet;
 pub mod external_sql;
 pub mod fs_open;
+pub mod terminal;
 pub mod global_search;
 pub mod hbase_cmd;
 pub mod history;

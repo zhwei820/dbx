@@ -84,6 +84,7 @@ font-kit = "0.14.3"
 tauri-plugin-clipboard-manager = "2.3.2"
 sys-locale = "0.3"
 sysinfo = { version = "0.32", features = ["system"] }
+portable-pty = "0.9"
 
 [dev-dependencies]
 dbx-core = { path = "../crates/dbx-core", default-features = false, features = ["test-support"] }
