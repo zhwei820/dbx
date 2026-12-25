@@ -775,6 +775,8 @@ async fn list_databases_once(state: &AppState, connection_id: &str) -> Result<Ve
         #[cfg(feature = "duckdb-sidecar")]
         PoolKind::DuckDbWorker(client) => client.list_databases().await,
         PoolKind::CloudflareD1(client) => db::cloudflare_d1_driver::list_databases(client).await,
+        PoolKind::Metabase(client) => db::metabase_driver::list_databases(client).await,
+        PoolKind::Superset(client) => client.list_databases().await,
         _ => Ok(vec![]),
     }
 }
@@ -3319,6 +3321,14 @@ async fn list_tables_once(
         PoolKind::Salesforce(client) => db::salesforce_driver::SfClient::list_tables(client)
             .await
             .map(|names| collection_names_to_tables(names, "SOBJECT"))
+            .map(|tables| filter_table_infos(tables, filter, limit, offset, object_types, table_name_filter)),
+        PoolKind::Metabase(client) => client
+            .list_tables()
+            .await
+            .map(|tables| filter_table_infos(tables, filter, limit, offset, object_types, table_name_filter)),
+        PoolKind::Superset(client) => client
+            .list_tables(database)
+            .await
             .map(|tables| filter_table_infos(tables, filter, limit, offset, object_types, table_name_filter)),
         PoolKind::HBase(client) => db::hbase_driver::list_tables(client, database)
             .await
@@ -10561,6 +10571,8 @@ async fn get_columns_core_for_session_inner_with_pool(
             PoolKind::Salesforce(client) => {
                 db::salesforce_driver::SfClient::get_columns(client, table).await.map(deduplicate_column_infos)
             }
+            PoolKind::Metabase(client) => client.get_columns(table).await.map(deduplicate_column_infos),
+            PoolKind::Superset(client) => client.get_columns(database, table).await.map(deduplicate_column_infos),
             PoolKind::HBase(client) => {
                 db::hbase_driver::get_columns(client, database, table).await.map(deduplicate_column_infos)
             }
@@ -10832,6 +10844,8 @@ async fn list_indexes_core_for_session(
             PoolKind::Turso(client) => db::turso_driver::list_indexes(client, schema, table).await,
             PoolKind::MongoDb(client) => db::mongo_driver::list_indexes(client, database, table).await,
             PoolKind::CloudflareD1(client) => db::cloudflare_d1_driver::list_indexes(client, schema, table).await,
+            PoolKind::Metabase(client) => client.list_indexes(table).await,
+            PoolKind::Superset(client) => client.list_indexes(database, table).await,
             _ => Ok(vec![]),
         }
     })
@@ -12646,6 +12660,8 @@ async fn get_table_ddl_once(
         PoolKind::Rqlite(client) => db::rqlite_driver::table_ddl(client, table).await,
         PoolKind::Turso(client) => db::turso_driver::table_ddl(client, table).await,
         PoolKind::CloudflareD1(client) => db::cloudflare_d1_driver::table_ddl(client, table).await,
+        PoolKind::Metabase(client) => client.table_ddl(table).await,
+        PoolKind::Superset(client) => client.table_ddl(database, table).await,
         PoolKind::InfluxDb(client) => db::influxdb_driver::table_ddl(client, database, table).await,
         _ => Err("DDL not supported for this database type".to_string()),
     }
