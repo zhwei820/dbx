@@ -1,5 +1,7 @@
 import { supportsDdlStoragePreference } from "@/lib/sql/ddlStorage";
-import { applyDdlTextPreferences } from "@/lib/sql/ddlPreferences";
+import { applyDdlTextPreferences, shouldExportPortableDdl } from "@/lib/sql/ddlPreferences";
+import { ddlTextPreferencesFrom } from "@/lib/sql/ddlTextPreferences";
+import { structurePreviewDdlPreferences } from "@/components/sidebar/sidebarTreeDialogState";
 import { watch, createApp, getCurrentScope, onScopeDispose, type ShallowRef } from "vue";
 import { useI18n } from "vue-i18n";
 import i18n from "@/i18n";
@@ -18,8 +20,8 @@ import { joinExportedDdls } from "@/lib/export/ddlExport";
 import { promptExportSavePath } from "@/lib/export/exportPath";
 import { notifyExportComplete } from "@/lib/export/exportReveal";
 import { translateBackendError } from "@/i18n/backend-errors";
-import { sidebarStructureExportTargets, sidebarTableDataExportTargets } from "@/lib/sidebar/sidebarExportRuntime";
-import { fetchTableDataForExport } from "@/lib/table/tableDataExport";
+import { sidebarMongoCollectionExportTargets, sidebarStructureExportTargets, sidebarTableDataExportTargets } from "@/lib/sidebar/sidebarExportRuntime";
+import { fetchTableDataForExport, skipMySqlViewExportCount } from "@/lib/table/tableDataExport";
 import { dropsSchemaQualifier } from "@/lib/table/tableSelectSql";
 import XlsxHeaderDialog from "@/components/export/XlsxHeaderDialog.vue";
 import { buildXlsxHeaderOverrides, hasXlsxHeaderComments, xlsxBigintAsTextArgument, xlsxHeaderUsesCommentRows, type XlsxExportOptions, type XlsxHeaderMode } from "@/lib/export/xlsxHeader";
@@ -35,7 +37,7 @@ import {
   structurePreviewTitle,
   structurePreviewDdlStorageType,
 } from "@/components/sidebar/sidebarTreeDialogState";
-import type { CsvQuoteMode } from "@/lib/export/csvQuoteMode";
+import { csvExportMode, type CsvExportMode } from "@/lib/export/csvQuoteMode";
 import { csvNullLiteralForMode } from "@/lib/export/csvNullMode";
 import { sanitizeExportBaseName } from "@/lib/export/saveTextFile";
 import type { SqlInsertDialect } from "@/lib/export/sqlInsertMode";
@@ -47,7 +49,10 @@ import type { ManualExportMode } from "@/lib/export/manualExportQueue";
 import { mysqlDataCharsetEnabled } from "@/lib/connection/mysqlDataCharset";
 import { buildTableStructureCopyText, type TableStructureCopyFormat, type TableStructureCopyTarget } from "@/lib/table/tableStructureCopy";
 
-type TableExportSource = Pick<TreeNode, "id" | "label" | "schema" | "catalog" | "tableType"> & { connectionId: string; database: string };
+type TableExportSource = Partial<Pick<TreeNode, "type">> & Pick<TreeNode, "id" | "label" | "schema" | "catalog" | "tableType"> & { connectionId: string; database: string };
+
+type MongoExportSource = { connectionId: string; database: string; collection: string };
+type MongoCollectionExportFormat = api.MongoExportFormat | "bsonGzip";
 
 type SidebarTreeExportRuntimeOptions = {
   connectionStore: ReturnType<typeof useConnectionStore>;
@@ -63,13 +68,14 @@ interface SidebarTableExportTarget {
   catalog?: string;
   tableName: string;
   tableType?: string;
+  skipCount: boolean;
   databaseType: ReturnType<typeof effectiveDatabaseTypeForConnection>;
   loadColumnMetadata: boolean;
   identifierQuote?: string;
   batchSize: number;
   rowLimit: number | null;
   csvWithoutBom: boolean;
-  csvQuoteMode: CsvQuoteMode;
+  csvQuoteMode: CsvExportMode;
   /** 导出 CSV 时 NULL 的字面量；空串表示关闭（旧行为）。 */
   nullLiteral: string;
   primaryKeyMode: api.TableExportRequest["primaryKeyMode"];
@@ -176,6 +182,7 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
   let structureSource: Array<{ ddl: string; databaseType: ReturnType<typeof effectiveDatabaseTypeForConnection> }> = [];
   let structureTargets: ReturnType<typeof structureExportTargets> = [];
   let structureRequestId = 0;
+  let requestedPreferences = structurePreviewDdlPreferences.value;
   function invalidateStructureRequest() {
     structureRequestId++;
     structureSource = [];
@@ -183,7 +190,7 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
     isLoadingStructurePreview.value = false;
   }
   function renderStructurePreview() {
-    structurePreviewSql.value = joinExportedDdls(structureSource.map(({ ddl, databaseType }) => applyDdlTextPreferences(ddl, databaseType, settingsStore.editorSettings)));
+    structurePreviewSql.value = joinExportedDdls(structureSource.map(({ ddl, databaseType }) => applyDdlTextPreferences(ddl, databaseType, structurePreviewDdlPreferences.value)));
   }
   if ("activeNode" in options) {
     watch(
@@ -194,23 +201,25 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
       { flush: "sync" },
     );
     if (getCurrentScope()) onScopeDispose(invalidateStructureRequest);
-    watch([() => settingsStore.editorSettings.includeDdlStorage, () => settingsStore.editorSettings.compactDdlSql], () => {
-      if (showStructurePreviewDialog.value && structureSource.length) renderStructurePreview();
+    watch([() => structurePreviewDdlPreferences.value.includeDdlStorage, () => structurePreviewDdlPreferences.value.separateDdlIndexes, () => structurePreviewDdlPreferences.value.compactDdlSql], ([includeStorage, separateIndexes]) => {
+      if (!showStructurePreviewDialog.value || !structureTargets.length) return;
+      // Opening the dialog also seeds the switches. Compare with the request already in flight.
+      const storageChanged = includeStorage !== requestedPreferences.includeDdlStorage;
+      const indexesChanged = separateIndexes !== requestedPreferences.separateDdlIndexes;
+      const reloadOracleTable = (storageChanged || indexesChanged) && structureTargets.some((target) => target.type === "table" && effectiveDatabaseTypeForConnection(connectionStore.getConfig(target.connectionId)) === "oracle");
+      if (reloadOracleTable || indexesChanged) {
+        void loadStructurePreview(structureTargets, reloadOracleTable);
+      } else if (structureSource.length) {
+        renderStructurePreview();
+      }
     });
-
-    watch(
-      () => settingsStore.editorSettings.separateDdlIndexes,
-      () => {
-        if (showStructurePreviewDialog.value && structureTargets.length) void loadStructurePreview(structureTargets);
-      },
-    );
   }
 
   async function exportStructure() {
     await loadStructurePreview(structureExportTargets());
   }
 
-  async function loadStructurePreview(targets: ReturnType<typeof structureExportTargets>) {
+  async function loadStructurePreview(targets: ReturnType<typeof structureExportTargets>, reloadOracleTable = false) {
     if (!targets.length) return;
     const sameTargets =
       targets.length === structureTargets.length &&
@@ -219,14 +228,19 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
         return previous && target.connectionId === previous.connectionId && target.database === previous.database && target.schema === previous.schema && target.catalog === previous.catalog && target.type === previous.type && target.label === previous.label;
       });
     structureTargets = targets.map((target) => ({ ...target }));
-    const separateIndexes = settingsStore.editorSettings.separateDdlIndexes;
+    // A new preview session starts from the editor defaults; a re-render keeps the switches as they are.
+    if (!sameTargets) structurePreviewDdlPreferences.value = ddlTextPreferencesFrom(settingsStore.editorSettings);
+    requestedPreferences = { ...structurePreviewDdlPreferences.value };
+    const { includeDdlStorage, separateDdlIndexes: separateIndexes } = requestedPreferences;
     const requestId = ++structureRequestId;
     const requestSource: typeof structureSource = [];
     isLoadingStructurePreview.value = true;
     structurePreviewError.value = "";
-    if (!sameTargets) structurePreviewSql.value = "";
+    if (!sameTargets || reloadOracleTable) {
+      structurePreviewSql.value = "";
+      structureSource = [];
+    }
     structurePreviewDdlStorageType.value = targets.map((target) => effectiveDatabaseTypeForConnection(connectionStore.getConfig(target.connectionId))).find(supportsDdlStoragePreference);
-    if (!sameTargets) structureSource = [];
     structurePreviewTitle.value = targets.length === 1 ? t("contextMenu.exportStructurePreviewTitle", { name: targets[0]!.label }) : t("contextMenu.exportStructurePreviewTitleMultiple", { count: targets.length });
     structurePreviewDefaultFileName.value = targets.length === 1 ? `${targets[0]!.label}.sql` : "structures.sql";
     showStructurePreviewDialog.value = true;
@@ -236,7 +250,8 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
         if (requestId !== structureRequestId) return;
         const databaseType = effectiveDatabaseTypeForConnection(connectionStore.getConfig(target.connectionId));
         const indexOptions: [boolean?, boolean?, string?] = supportsDdlStoragePreference(databaseType) && separateIndexes ? [undefined, true, target.schema || undefined] : [];
-        const ddl = await api.getTableDdl(target.connectionId, target.database, target.schema || target.database, target.label, tableDdlObjectTypeForNode(target.type), target.catalog, true, ...indexOptions);
+        const portable = shouldExportPortableDdl(databaseType, target.type === "table", includeDdlStorage);
+        const ddl = await api.getTableDdl(target.connectionId, target.database, target.schema || target.database, target.label, tableDdlObjectTypeForNode(target.type), target.catalog, portable, ...indexOptions);
         if (requestId !== structureRequestId) return;
         requestSource.push({ ddl, databaseType });
       }
@@ -245,7 +260,7 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
       renderStructurePreview();
     } catch (error: any) {
       if (requestId !== structureRequestId) return;
-      if (requestSource.length) {
+      if (!reloadOracleTable && requestSource.length) {
         structureSource = requestSource;
         renderStructurePreview();
       }
@@ -488,6 +503,7 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
     const config = connectionStore.getConfig(connectionId);
     if (!config) return null;
     const editorSettings = settingsStore.editorSettings;
+    const databaseType = effectiveDatabaseTypeForConnection(config);
 
     return {
       nodeId: node.id,
@@ -498,13 +514,14 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
       catalog: node.catalog,
       tableName: node.label,
       tableType: node.tableType,
-      databaseType: effectiveDatabaseTypeForConnection(config),
+      skipCount: skipMySqlViewExportCount(databaseType, node.type === "view" ? "VIEW" : node.tableType),
+      databaseType,
       loadColumnMetadata: config.db_type === "neo4j",
       identifierQuote: connectionStore.connectionIdentifierQuote(connectionId),
       batchSize: editorSettings.exportBatchSize,
       rowLimit: editorSettings.exportRowLimitEnabled ? editorSettings.exportRowLimit : null,
       csvWithoutBom: editorSettings.csvWithoutBom,
-      csvQuoteMode: editorSettings.csvQuoteMode,
+      csvQuoteMode: csvExportMode(editorSettings),
       nullLiteral: csvNullLiteralForMode(editorSettings.csvNullMode),
       primaryKeyMode: editorSettings.dataGridExtractorOptions.sql.primaryKeyMode,
       omitDatabaseQualifier: dropsSchemaQualifier(effectiveDatabaseTypeForConnection(config), editorSettings.generateSqlIncludeDatabaseName, node.catalog),
@@ -612,7 +629,7 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
         primaryKeys,
         primaryKeyMode: target.primaryKeyMode,
         batchSize: target.batchSize,
-        skipCount: format === "sql",
+        skipCount: format === "sql" || target.skipCount,
         rowLimit: target.rowLimit,
       };
 
@@ -789,21 +806,8 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
     if (mode === "immediate") await completion;
   }
 
-  async function exportQueuedMongoCollection(outputFormat: api.MongoExportFormat | "bsonGzip") {
-    if (!("activeNode" in options)) return;
-    const node = options.activeNode.value;
-    if (node.type !== "mongo-collection" || !node.connectionId || !node.database) return;
-    const connectionId = node.connectionId;
-    const database = node.database;
-    const collection = node.label;
-    const config = connectionStore.getConfig(connectionId);
-    const fingerprint = config ? connectionConfigFingerprint(config) : undefined;
-    const preferredPath = settingsStore.editorSettings.preferredExportPath;
+  async function exportQueuedMongoCollection({ connectionId, database, collection }: MongoExportSource, outputFormat: MongoCollectionExportFormat, outputPath: string, mode: ManualExportMode, fingerprint: string | undefined) {
     const format = outputFormat === "bsonGzip" ? "bson" : outputFormat;
-    const extension = outputFormat === "bsonGzip" ? "bson.gz" : outputFormat;
-    const mode = getDefaultExportExecutionMode();
-    const outputPath = await promptExportSavePath({ defaultFileName: `${collection}.${extension}`, filters: [{ name: exportFilterName(extension), extensions: [outputFormat === "bsonGzip" ? "gz" : extension] }], preferredPath });
-    if (!outputPath) return;
     const task = addExportTask(collection, format, outputPath);
     task.canCancel = true;
     let complete!: () => void;
@@ -869,26 +873,19 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
     if (mode === "immediate") await completion;
   }
 
-  async function exportMongoCollection(outputFormat: api.MongoExportFormat | "bsonGzip") {
-    if (!("activeNode" in options)) return;
-    if (isTauriRuntime()) return exportQueuedMongoCollection(outputFormat);
-    const node = options.activeNode.value;
-    if (node.type !== "mongo-collection" || !node.connectionId || !node.database) return;
+  async function exportWebMongoCollection({ connectionId, database, collection }: MongoExportSource, outputFormat: MongoCollectionExportFormat, outputPath: string) {
     const format: api.MongoExportFormat = outputFormat === "bsonGzip" ? "bson" : outputFormat;
-    const fileExtension = outputFormat === "bsonGzip" ? "bson.gz" : outputFormat;
-    const outputPath = await resolveExportOutputPath(node.label, fileExtension);
-    if (!outputPath) return;
     let task: ExportTask | null = null;
     try {
-      await connectionStore.ensureConnected(node.connectionId);
-      task = addExportTask(node.label, format, outputPath);
+      await connectionStore.ensureConnected(connectionId);
+      task = addExportTask(collection, format, outputPath);
       const currentTask = task;
       await api.exportMongodbQuery(
         {
           exportId: currentTask.exportId,
-          connectionId: node.connectionId,
-          database: node.database,
-          collection: node.label,
+          connectionId,
+          database,
+          collection,
           format,
           includeHeader: true,
           gzip: outputFormat === "bsonGzip",
@@ -919,6 +916,36 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
         task.errorMessage = error instanceof Error ? error.message : String(error);
       }
       toast(t("grid.exportFailed", { message: translateBackendError(t, error) }), 5000);
+    }
+  }
+
+  async function exportMongoCollection(outputFormat: MongoCollectionExportFormat) {
+    if (!("activeNode" in options)) return;
+    const selection = options.acceptedSelectionIds() ?? connectionStore.selectedTreeNodeIds;
+    const targets = sidebarMongoCollectionExportTargets(options.activeNode.value, connectionStore.treeNodes, selection).map(({ connectionId, database, label }) => ({ connectionId, database, collection: label }));
+    if (targets.length === 0) return;
+
+    const mode = isTauriRuntime() ? getDefaultExportExecutionMode() : undefined;
+    const config = mode ? connectionStore.getConfig(targets[0]!.connectionId) : undefined;
+    const fingerprint = config ? connectionConfigFingerprint(config) : undefined;
+    const directory = await resolveMultiTableExportDirectory(targets.length);
+    if (directory === null) return;
+
+    const extension = outputFormat === "bsonGzip" ? "bson.gz" : outputFormat;
+    const usedNames = new Set<string>();
+    for (const target of targets) {
+      let name = target.collection;
+      if (targets.length > 1) {
+        const base = sanitizeExportBaseName(name) || "collection";
+        name = base;
+        let suffix = 2;
+        while (usedNames.has(name.normalize().toLowerCase())) name = `${base}-${suffix++}`;
+        usedNames.add(name.normalize().toLowerCase());
+      }
+      const path = await resolveExportOutputPath(name, extension, directory);
+      if (!path) return;
+      if (mode) await exportQueuedMongoCollection(target, outputFormat, path, mode, fingerprint);
+      else await exportWebMongoCollection(target, outputFormat, path);
     }
   }
 

@@ -3,6 +3,7 @@ import { subscribeWebAppEvent } from "./webAppEvents";
 import type { MarkdownColumnComments, TransposedMarkdownLabels } from "@/lib/dataGrid/transposedMarkdown";
 import { readSnippetRemoteContentHash } from "@/lib/cloudSync/snippetAutoUploadConfig";
 import type { MongoDeleteId } from "@/lib/mongo/mongoDocumentValues";
+import type { SchemaDiffTableMetadataBatch } from "@/lib/schema/schemaDiffMetadataLoad";
 import type { SqlFileEncoding } from "./tauri";
 import type { StarRocksAlterOptions } from "@/lib/table/starrocksAlterOptions";
 import type { CreateTableDialectOptions } from "@/lib/table/starrocksPhysicalOptions";
@@ -88,6 +89,7 @@ export function prepareDatabaseBackupRestore(runId: string, index: number): Prom
 }
 import type {
   ConnectionConfig,
+  ConnectionConnectResult,
   ConnectionTestResult,
   DatabaseConnectionInfo,
   DatabaseInfo,
@@ -143,6 +145,7 @@ import type {
   SidebarLayout,
   TableVGroupLayout,
   SavedSqlFile,
+  SavedSqlTargetUpdate,
   SavedSqlFolder,
   SavedSqlLibrary,
   SshConfigHostEntry,
@@ -194,6 +197,8 @@ import type {
   RedisStreamPendingPage,
   RedisValue,
   RedisKeysExpiryResult,
+  RedisTransfer,
+  RedisTransferResult,
   RedisScanResult,
   RedisKeyMetadata,
   RedisCommandResult,
@@ -240,6 +245,7 @@ import type {
   TransferRequest,
   TransferProgress,
   TransferOwnershipPreview,
+  TableImportCreateTablePreviewRequest,
   TableImportPreviewRequest,
   TableImportPreview,
   TableImportRequest,
@@ -284,9 +290,10 @@ import type { QueryEditability } from "@/lib/sql/sqlAnalysis";
 import type { PluginTableMetadata, PluginTableMetadataRequest } from "@/types/pluginSchemaMetadata";
 import type { PluginDataGrant, PluginDataQueryRequest, PluginDataQueryResult } from "@/types/pluginData";
 import type { PluginToolPreview } from "@/types/pluginAiTools";
-import type { CsvQuoteMode } from "@/lib/export/csvQuoteMode";
+import type { CsvExportMode } from "@/lib/export/csvQuoteMode";
 import type { MigrationPreflight, MigrationReport, CredentialResetPreparation, CredentialResetReport } from "./migration";
 export type { MigrationPreflight, MigrationReport } from "./migration";
+export const openTemporaryWorkspace = (): Promise<void> => Promise.reject(new Error("Temporary workspaces require DBX Desktop"));
 export const migrationStatus = (retry = false): Promise<MigrationPreflight> => get(`/api/migration/status${retry ? "?retry=true" : ""}`);
 export const migrationStart = (): Promise<MigrationReport> => post("/api/migration/start", {});
 export const migrationRetry = (): Promise<MigrationReport> => post("/api/migration/retry", {});
@@ -319,7 +326,7 @@ import type {
 import type { BuildTableSelectSqlOptions } from "@/lib/table/tableSelectSql";
 import type { DatabaseSearchSql, DatabaseSearchSqlOptions, SearchResultWhereOptions } from "@/lib/database/databaseSearch";
 import type { DatabaseStructureSearchSql, DatabaseStructureSearchSqlOptions } from "@/lib/database/databaseStructureSearch";
-import type { BuildEditableObjectSourceSqlInput, BuildRoutineRenameObjectSourceInput, FingerprintOracleRoutineObjectSourceInput, RewriteOracleRoutineReferencesInput, ValidateOracleExecutableObjectSourceInput } from "@/lib/table/objectSourceEditor";
+import type { BuildEditableObjectSourceSqlInput, BuildRoutineRenameObjectSourceInput, FingerprintOracleRoutineObjectSourceInput, NewObjectSourceStatements, RewriteOracleRoutineReferencesInput, ValidateOracleExecutableObjectSourceInput } from "@/lib/table/objectSourceEditor";
 import type { OracleTriggerSqlInput, PreparedOracleTriggerSql } from "@/lib/database/oracleTriggerSql";
 import type { OracleTableReferenceRewriteInput, OracleViewRenameSource, OracleViewRenameSourceInput, OracleViewRenameSourceReview } from "@/types/database";
 import type { BuildViewDdlInput } from "@/lib/table/viewDdl";
@@ -615,6 +622,10 @@ export async function salesforceCurrentUser(connectionId: string): Promise<Sales
 
 export async function connectDb(config: ConnectionConfig, clientAttempt?: number): Promise<string> {
   return post("/api/connection/connect", { config, clientAttempt });
+}
+
+export async function connectDbWithInfo(config: ConnectionConfig, clientAttempt?: number): Promise<ConnectionConnectResult> {
+  return post("/api/connection/connect-info", { config, clientAttempt });
 }
 
 export async function connectionDatabaseInfo(connectionId: string, database?: string): Promise<DatabaseConnectionInfo | undefined> {
@@ -1266,6 +1277,10 @@ export async function saveSavedSqlFile(file: SavedSqlFile): Promise<SavedSqlFile
   return post("/api/saved-sql", file);
 }
 
+export async function updateSavedSqlTargets(updates: SavedSqlTargetUpdate[]): Promise<(string | null)[]> {
+  return post("/api/saved-sql/files/targets", updates);
+}
+
 export async function saveDefaultQueryContent(id: string, sql: string, updatedAt: string): Promise<void> {
   return post(`/api/saved-sql/${encodeURIComponent(id)}/default-content`, { sql, updatedAt });
 }
@@ -1378,8 +1393,7 @@ export async function listSchemas(connectionId: string, database: string, applyV
 }
 
 export async function listSchemaInfos(connectionId: string, database: string): Promise<SchemaInfo[]> {
-  const schemas = await listSchemas(connectionId, database);
-  return schemas.map((name) => ({ name, comment: null }));
+  return get(`/api/schema/schema-infos?${qs({ connection_id: connectionId, database })}`);
 }
 
 export async function listTables(
@@ -1513,6 +1527,10 @@ export async function getColumns(connectionId: string, database: string, schema:
   return get(`/api/schema/columns?${qs({ connection_id: connectionId, database, schema, table, catalog, client_session_id: clientSessionId, current_schema: currentSchema, exact_identity: exactIdentity || undefined })}`);
 }
 
+export async function getTableMetadataBatch(request: import("./tauri").TableMetadataBatchRequest): Promise<import("./tauri").TableMetadataBatchEntry[]> {
+  return post("/api/schema/table-metadata-batch", request);
+}
+
 export async function getPluginTableMetadata(request: PluginTableMetadataRequest): Promise<PluginTableMetadata> {
   return post("/api/plugin/table-metadata", request);
 }
@@ -1529,6 +1547,15 @@ export interface TableColumnsResult {
 
 export async function getAllColumns(connectionId: string, database: string, schema: string): Promise<TableColumnsResult[]> {
   return get(`/api/schema/all-columns?${qs({ connection_id: connectionId, database, schema })}`);
+}
+
+export async function loadSchemaDiffMetadata(connectionId: string, database: string, schema: string, tables: readonly string[]): Promise<SchemaDiffTableMetadataBatch> {
+  return post("/api/schema/schema-diff-metadata", {
+    connection_id: connectionId,
+    database,
+    schema,
+    tables: [...tables],
+  });
 }
 
 export async function listDataTypes(connectionId: string, database: string): Promise<string[]> {
@@ -1949,7 +1976,7 @@ export interface SnapshotExportRequest {
   columns: string[];
   rows: unknown[][];
   cells: Array<{ rowIndex: number; columnIndex: number; valueRef: string }>;
-  quoteMode?: "all" | "necessary";
+  quoteMode?: CsvExportMode;
   nullLiteral?: string | null;
 }
 
@@ -1965,7 +1992,10 @@ export async function exportSnapshotResult(request: SnapshotExportRequest, fileP
 }
 
 export async function closeQuerySession(connectionId: string, database: string, sessionId: string, clientSessionId?: string, catalog?: string, txnSessionId?: string): Promise<boolean> {
-  if (txnSessionId) throw new Error("Manual transaction management is only available in the desktop app.");
+  if (txnSessionId) {
+    requireDesktopTransactions();
+    return post("/api/query/manual/close-result", { connectionId, sessionId, txnSessionId });
+  }
   return post("/api/query/close-session", {
     connectionId,
     database,
@@ -2026,39 +2056,65 @@ export async function executeInTransaction(connectionId: string, database: strin
   });
 }
 
-export async function beginManualTransaction(_connectionId: string, _database: string, _schema?: string, _catalog?: string): Promise<string> {
-  throw new Error("Manual transaction management is only available in the desktop app.");
+function requireDesktopTransactions() {
+  if (!(globalThis as { __DBX_SHELL__?: { isShell?: boolean } }).__DBX_SHELL__?.isShell) {
+    throw new Error("Manual transaction management is only available in the desktop app.");
+  }
+}
+
+export async function beginManualTransaction(connectionId: string, database: string, schema?: string, catalog?: string): Promise<string> {
+  requireDesktopTransactions();
+  return post("/api/query/manual/begin", { connectionId, database, schema, catalog });
 }
 
 export async function executeInManualTransaction(
-  _txnSessionId: string,
-  _sql: string,
-  _database: string,
-  _schema?: string,
-  _maxRows?: number,
-  _tableDataPreview?: boolean,
-  _pageSize?: number,
-  _resultSessionId?: string,
-  _classificationSql?: string,
-  _executionId?: string,
-  _timeoutSecs?: number,
-  _boundStatements?: BlobBoundStatement[],
-  _deferLobs?: boolean,
-  _reportCompilationErrors?: boolean,
+  txnSessionId: string,
+  sql: string,
+  database: string,
+  schema?: string,
+  maxRows?: number,
+  tableDataPreview?: boolean,
+  pageSize?: number,
+  resultSessionId?: string,
+  classificationSql?: string,
+  executionId?: string,
+  timeoutSecs?: number,
+  boundStatements?: BlobBoundStatement[],
+  deferLobs?: boolean,
+  reportCompilationErrors?: boolean,
 ): Promise<QueryResult[]> {
-  throw new Error("Manual transaction management is only available in the desktop app.");
+  requireDesktopTransactions();
+  return post("/api/query/manual/execute", {
+    txnSessionId,
+    sql,
+    database,
+    schema,
+    maxRows,
+    tableDataPreview,
+    pageSize,
+    resultSessionId,
+    classificationSql,
+    executionId,
+    timeoutSecs,
+    boundStatements,
+    deferLobs,
+    reportCompilationErrors,
+  });
 }
 
-export async function commitManualTransaction(_txnSessionId: string): Promise<QueryResult> {
-  throw new Error("Manual transaction management is only available in the desktop app.");
+export async function commitManualTransaction(txnSessionId: string): Promise<QueryResult> {
+  requireDesktopTransactions();
+  return post("/api/query/manual/commit", { txnSessionId });
 }
 
-export async function rollbackManualTransaction(_txnSessionId: string): Promise<QueryResult> {
-  throw new Error("Manual transaction management is only available in the desktop app.");
+export async function rollbackManualTransaction(txnSessionId: string): Promise<QueryResult> {
+  requireDesktopTransactions();
+  return post("/api/query/manual/rollback", { txnSessionId });
 }
 
-export async function cancelQueryAndWait(_executionId: string): Promise<{ requested: boolean; terminal: boolean }> {
-  throw new Error("Manual transaction cancellation confirmation is only available in the desktop app.");
+export async function cancelQueryAndWait(executionId: string): Promise<{ requested: boolean; terminal: boolean }> {
+  requireDesktopTransactions();
+  return cancelConditionalUpdate(executionId);
 }
 
 export async function cancelQuery(executionId: string): Promise<boolean> {
@@ -2278,6 +2334,12 @@ export async function buildCopyTableDataSql(options: CopyTableDataSqlOptions): P
 
 export async function buildExecutableObjectSourceStatements(input: BuildEditableObjectSourceSqlInput): Promise<string[]> {
   return post("/api/query/build-executable-object-source-statements", {
+    input,
+  });
+}
+
+export async function buildNewObjectSourceStatements(input: BuildEditableObjectSourceSqlInput): Promise<NewObjectSourceStatements> {
+  return post("/api/query/build-new-object-source-statements", {
     input,
   });
 }
@@ -3491,7 +3553,7 @@ export async function listSqlFilesInFolder(_folderPath: string, _fileFilter?: st
   throw new Error("Listing SQL files in a folder is only available in the desktop app");
 }
 
-export async function searchSqlFileContents(_roots: string[], _query: string, _fileFilter?: string): Promise<import("@/lib/backend/tauri").SqlFileContentSearchResult> {
+export async function searchSqlFileContents(_roots: string[], _query: string, _fileFilter?: string, _includeContentHash?: boolean): Promise<import("@/lib/backend/tauri").SqlFileContentSearchResult> {
   throw new Error("Searching SQL file contents is only available in the desktop app");
 }
 
@@ -3685,6 +3747,10 @@ export async function previewTableImportFile(fileOrPath: string | File | TableIm
   });
   if (!res.ok) throw await backendResponseError(res);
   return res.json();
+}
+
+export async function previewTableImportCreateSql(request: TableImportCreateTablePreviewRequest): Promise<string> {
+  return post("/api/import/create-table-sql", request);
 }
 
 export async function importTableFile(request: TableImportRequest, onProgress: (progress: TableImportProgress) => void): Promise<TableImportSummary> {
@@ -4055,9 +4121,11 @@ export async function recordDatabaseExportDestination(_directory: string): Promi
 
 export async function startTableExport(request: TableExportRequest, onProgress: (progress: TableExportProgress) => void): Promise<TableExportProgress> {
   const { exportId } = request;
+  // A proxy may hold the SSE response until the first progress event. The server
+  // replays the latest event even if a small table finishes before we subscribe.
+  await post("/api/export/table", { request });
 
   return new Promise((resolve, reject) => {
-    let started = false;
     let settled = false;
     const eventSource = new EventSource(apiUrl(`/api/export/table/progress/${exportId}`));
 
@@ -4066,14 +4134,6 @@ export async function startTableExport(request: TableExportRequest, onProgress: 
       settled = true;
       eventSource.close();
       callback();
-    };
-
-    eventSource.onopen = () => {
-      if (started) return;
-      started = true;
-      post("/api/export/table", { request }).catch((error) => {
-        finish(() => reject(error));
-      });
     };
 
     eventSource.onmessage = (event) => {
@@ -4208,7 +4268,7 @@ export async function createQueryResultTempFile(_extension = "xlsx"): Promise<st
   throw new Error("Opening query results in an external application is only available in the desktop app");
 }
 
-export async function exportQueryResultCsv(filePath: string, columns: string[], rows: readonly (readonly XlsxCellValue[])[], csvQuoteMode: CsvQuoteMode = "all", nullLiteral?: string, csvWithoutBom = false): Promise<void> {
+export async function exportQueryResultCsv(filePath: string, columns: string[], rows: readonly (readonly XlsxCellValue[])[], csvQuoteMode: CsvExportMode = "all", nullLiteral?: string, csvWithoutBom = false): Promise<void> {
   const { formatCsv } = await import("@/lib/export/exportFormats");
   const content = formatCsv(columns, rows as (string | number | boolean | null)[][], csvQuoteMode, nullLiteral);
   const fileName = filePath.split(/[\\/]/).pop() || "export.csv";
@@ -4254,19 +4314,23 @@ export async function exportQueryResultXlsx(
   _dateTimeFormat?: string,
   headerCommentRows?: boolean,
   bigintAsText?: boolean,
+  fontFamily?: string,
 ): Promise<void> {
   const { buildXlsxWorkbook } = await import("@/lib/export/xlsxExport");
-  const workbook = buildXlsxWorkbook({
-    sheetName: sheetName || "Export",
-    columns,
-    columnTypes,
-    columnComments,
-    rows,
-    numericColumnRightAlign,
-    autoFilter,
-    headerCommentRows,
-    bigintAsText,
-  });
+  const workbook = buildXlsxWorkbook(
+    {
+      sheetName: sheetName || "Export",
+      columns,
+      columnTypes,
+      columnComments,
+      rows,
+      numericColumnRightAlign,
+      autoFilter,
+      headerCommentRows,
+      bigintAsText,
+    },
+    fontFamily,
+  );
   const fileName = filePath.split(/[\\/]/).pop() || "export.xlsx";
   const blob = new Blob([new Uint8Array(workbook)], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -4294,9 +4358,13 @@ export async function exportQueryResultsXlsx(
   autoFilter?: boolean,
   _dateTimeFormat?: string,
   bigintAsText?: boolean,
+  fontFamily?: string,
 ): Promise<void> {
   const { buildXlsxWorkbookMulti } = await import("@/lib/export/xlsxExport");
-  const workbook = buildXlsxWorkbookMulti(worksheets.map((worksheet) => ({ ...worksheet, autoFilter: worksheet.autoFilter ?? autoFilter, bigintAsText })));
+  const workbook = buildXlsxWorkbookMulti(
+    worksheets.map((worksheet) => ({ ...worksheet, autoFilter: worksheet.autoFilter ?? autoFilter, bigintAsText })),
+    fontFamily,
+  );
   const fileName = filePath.split(/[\\/]/).pop() || "export.xlsx";
   const blob = new Blob([new Uint8Array(workbook)], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -4541,6 +4609,10 @@ export async function redisSetExpireAt(connectionId: string, db: number, keyRaw:
     keyRaw,
     expireAt,
   });
+}
+
+export async function redisTransferKeys(connectionId: string, db: number, keyRaws: string[], action: RedisTransfer): Promise<RedisTransferResult[]> {
+  return post("/api/redis/transfer-keys", { connectionId, db, keyRaws, action });
 }
 
 export async function redisSetKeysTtl(connectionId: string, db: number, keyRaws: string[], ttl: number): Promise<RedisKeysExpiryResult> {

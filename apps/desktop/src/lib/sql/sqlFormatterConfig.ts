@@ -8,7 +8,7 @@ const SQL_FORMATTER_CONFIG_VERSIONS = new Set([1, 2]);
 
 const CASE_VALUES = ["preserve", "upper", "lower"] as const;
 const INDENT_STYLE_VALUES = ["standard", "tabularLeft", "tabularRight", "tabularRightFirstKeyword"] as const;
-const LAYOUT_STYLE_VALUES = ["dbx", "classic"] as const;
+const LAYOUT_STYLE_VALUES = ["dbx", "classic", "clauseNewline", "datagrip"] as const;
 const LOGICAL_OPERATOR_NEWLINE_VALUES = ["before", "after", "none"] as const;
 const COMMA_POSITION_VALUES = ["after", "before"] as const;
 const FROM_CLAUSE_LAYOUT_VALUES = ["newLine", "sameLine"] as const;
@@ -392,6 +392,20 @@ export function syncSqlFormatterConfigDraft(text: string, syncSettings: (setting
   const result = parseSqlFormatterConfig(text);
   if (result.ok) syncSettings(result.settings);
   return result;
+}
+
+/**
+ * The one casing rule for SQL keywords DBX *generates* — completion templates,
+ * generated DML/quick actions, prefilled queries — so every surface agrees with
+ * the formatter (#17301).
+ *
+ * Generated text starts from the canonical UPPER spelling of a keyword, which is
+ * why only `lower` rewrites it: `upper` keeps the canonical spelling and
+ * `preserve` refers to text the user typed (never rewrite that), not to text DBX
+ * authors. Callers pass only keyword literals through this, never identifiers.
+ */
+export function sqlKeywordCaseText(value: string, keywordCase?: SqlFormatterCase): string {
+  return keywordCase === "lower" ? value.toLowerCase() : value.toUpperCase();
 }
 
 export function sqlFormatterOptions(settings: unknown) {
