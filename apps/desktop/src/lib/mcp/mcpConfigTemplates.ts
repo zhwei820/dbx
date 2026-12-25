@@ -20,8 +20,10 @@ export function preferMcpNativeLaunch(config?: McpLaunchConfig, nativeBinPath?: 
 }
 
 /** Desktop launch command for the dbx MCP server, from `check_mcp_server_status`. */
-export function mcpLaunchConfigFromStatus(status: { data_dir: string | null; native_bin_path: string | null; node_path: string | null; script_path: string | null; bin_path: string | null } | null | undefined): McpLaunchConfig | undefined {
-  const env = status?.data_dir ? { DBX_DATA_DIR: status.data_dir } : undefined;
+export function mcpLaunchConfigFromStatus(
+  status: { data_dir: string | null; local_key_policy?: "platform" | "managed" | null; native_bin_path: string | null; node_path: string | null; script_path: string | null; bin_path: string | null } | null | undefined,
+): McpLaunchConfig | undefined {
+  const env = mcpProfileEnv(status);
   if (status?.native_bin_path) return preferMcpNativeLaunch({ command: "dbx-mcp-server", env }, status.native_bin_path);
   if (status?.node_path && status.script_path) return { command: status.node_path, args: [status.script_path], env };
   if (status?.bin_path) return { command: status.bin_path, env };
