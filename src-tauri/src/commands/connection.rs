@@ -2272,6 +2272,16 @@ async fn test_connection_with_info_impl(
                     database_info = db::meilisearch_driver::database_connection_info(&client).await.ok();
                     Ok("Connection successful".to_string())
                 }
+                DatabaseType::Metabase => {
+                    let http_proxy = clickhouse_http_proxy(runtime_proxy.as_ref())?;
+                    db::metabase_driver::connect_with_proxy(&config, http_proxy, connect_timeout).await?;
+                    Ok("Connection successful".to_string())
+                }
+                DatabaseType::Superset => {
+                    let http_proxy = clickhouse_http_proxy(runtime_proxy.as_ref())?;
+                    db::superset_driver::connect_with_proxy(&config, http_proxy, connect_timeout).await?;
+                    Ok("Connection successful".to_string())
+                }
                 DatabaseType::Hbase => {
                     let client = db::hbase_driver::HBaseClient::new(
                         &url,
@@ -2894,6 +2904,18 @@ async fn connect_db_inner(
                 )?;
                 db::meilisearch_driver::test_connection(&client, connect_timeout).await?;
                 PoolKind::Meilisearch(client)
+            }
+            DatabaseType::Metabase => {
+                let http_proxy = clickhouse_http_proxy(runtime_proxy.as_ref())?;
+                PoolKind::Metabase(
+                    db::metabase_driver::connect_with_proxy(&db_config, http_proxy, connect_timeout).await?,
+                )
+            }
+            DatabaseType::Superset => {
+                let http_proxy = clickhouse_http_proxy(runtime_proxy.as_ref())?;
+                PoolKind::Superset(
+                    db::superset_driver::connect_with_proxy(&db_config, http_proxy, connect_timeout).await?,
+                )
             }
             DatabaseType::Hbase => {
                 let client = db::hbase_driver::HBaseClient::new(
