@@ -70,6 +70,7 @@ pub use data::mongodb_import_export;
 pub use data::navicat_nb3;
 pub use dbx_drivers::mongo_oidc;
 pub use dbx_drivers::mongo_shell;
+pub use dbx_drivers::metabase_oauth;
 pub use dbx_drivers::salesforce_oauth;
 pub use dbx_formats::export_split_zip;
 pub use dbx_plugin_runtime::plugins;

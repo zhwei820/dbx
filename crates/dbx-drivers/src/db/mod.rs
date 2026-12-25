@@ -28,6 +28,7 @@ pub mod influxdb3_driver;
 pub mod influxdb_driver;
 pub use dbx_driver_mysql::manticoresearch;
 pub mod meilisearch_driver;
+pub mod metabase_driver;
 pub use dbx_driver_mongodb::mongo_driver;
 pub use dbx_driver_mysql::{mysql, mysql_compatible, ob_oracle, oceanbase_mysql};
 pub mod opentenbase;

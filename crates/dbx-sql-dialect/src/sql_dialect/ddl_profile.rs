@@ -842,7 +842,9 @@ pub fn profile_for(db_type: DatabaseType) -> DdlDialectProfile {
     use DatabaseType::*;
     match db_type {
         // MySQL family
-        Mysql | Doris | StarRocks | Goldendb | Sundb | Databend | Gbase | ManticoreSearch => mysql_family(db_type),
+        Mysql | Doris | StarRocks | Goldendb | Sundb | Databend | Gbase | ManticoreSearch | Metabase => {
+            mysql_family(db_type)
+        }
 
         Dameng => {
             let mut profile = oracle_family(db_type);

@@ -17,4 +17,5 @@ pub mod db;
 pub use dbx_driver_support::execution;
 pub mod metadata;
 pub use dbx_driver_mongodb::{mongo_oidc, mongo_shell};
+pub mod metabase_oauth;
 pub mod salesforce_oauth;
