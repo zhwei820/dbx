@@ -15375,6 +15375,8 @@ mod tests {
 
     #[tokio::test]
     async fn refreshed_metabase_tokens_are_saved_and_survive_outdated_list_saves() {
+        use crate::metabase_oauth::{MetabaseTokenSet, MetabaseTokenStore};
+
         let dir = temp_data_dir("metabase-token-refresh");
         let storage = Storage::open(&dir.join("storage.db")).await.unwrap();
         let tokens = |client_id: &str, access_token: &str, expires_at| MetabaseTokenSet {
