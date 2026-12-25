@@ -1439,7 +1439,7 @@ impl ConnectionConfig {
                 format!("{scheme}://{host}:{port}")
             }
             DatabaseType::Salesforce => salesforce_instance_url(raw_host, self.ssl, port),
-            DatabaseType::Metabase => raw_host.trim().trim_end_matches('/').to_string(),
+            DatabaseType::Metabase | DatabaseType::Superset => raw_host.trim().trim_end_matches('/').to_string(),
             DatabaseType::Dameng => format!("dm://{host}:{port}{db_part}"),
             DatabaseType::Kingbase => format!("kingbase://{host}:{port}{db_part}"),
             DatabaseType::Highgo => format!("highgo://{host}:{port}{db_part}"),
@@ -1632,7 +1632,7 @@ impl ConnectionConfig {
                 format!("{scheme}://{host}:{port}")
             }
             DatabaseType::Salesforce => salesforce_instance_url(raw_host, self.ssl, port),
-            DatabaseType::Metabase => raw_host.trim().trim_end_matches('/').to_string(),
+            DatabaseType::Metabase | DatabaseType::Superset => raw_host.trim().trim_end_matches('/').to_string(),
             DatabaseType::Dameng => {
                 format!("dm://{}:{}@{host}:{port}{db_part}", username, password)
             }

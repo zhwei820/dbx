@@ -794,6 +794,13 @@ profiles:
     port: 443
     user: ""
     category: analytics
+  - id: superset
+    dbType: superset
+    label: Superset
+    icon: superset
+    port: 443
+    user: ""
+    category: analytics
   - id: custom_mysql
     dbType: mysql
     label: Custom

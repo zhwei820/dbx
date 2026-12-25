@@ -1,6 +1,6 @@
-//! OAuth for Metabase's  endpoint (`/api/metabase-`).
+//! OAuth for Metabase's MCP endpoint (`/api/metabase-mcp`).
 //!
-//! Same contract `claude  login` relies on: RFC 8414 discovery, RFC 7591
+//! Same contract `claude mcp login` relies on: RFC 8414 discovery, RFC 7591
 //! dynamic client registration of a public client, Authorization Code + PKCE
 //! (S256) through the system browser, and RFC 8707 `resource` on every token
 //! request. A fresh client is registered on each browser login because the
@@ -25,7 +25,7 @@ use tokio::{
 
 use crate::salesforce_oauth::SfBrowserOpener;
 
-pub const METABASE__PATH: &str = "/api/metabase-";
+pub const METABASE_MCP_PATH: &str = "/api/metabase-mcp";
 const BROWSER_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 const CALLBACK_PATH: &str = "/callback";
@@ -82,7 +82,7 @@ struct AuthorizationServerMetadata {
     registration_endpoint: Option<String>,
 }
 
-/// Normalizes what the user typed (site URL or the full  URL) to the site
+/// Normalizes what the user typed (site URL or the full MCP URL) to the site
 /// base URL without a trailing slash.
 pub fn normalize_site_url(raw: &str) -> Result<String, String> {
     let raw = raw.trim().trim_end_matches('/');
@@ -91,7 +91,7 @@ pub fn normalize_site_url(raw: &str) -> Result<String, String> {
     }
     let with_scheme =
         if raw.starts_with("http://") || raw.starts_with("https://") { raw.to_string() } else { format!("https://{raw}") };
-    let base = with_scheme.strip_suffix(METABASE__PATH).unwrap_or(&with_scheme).trim_end_matches('/').to_string();
+    let base = with_scheme.strip_suffix(METABASE_MCP_PATH).unwrap_or(&with_scheme).trim_end_matches('/').to_string();
     let parsed = Url::parse(&base).map_err(|error| format!("Metabase URL is invalid: {error}"))?;
     if parsed.host_str().is_none_or(str::is_empty) {
         return Err("Metabase URL is missing a host".into());
@@ -99,8 +99,8 @@ pub fn normalize_site_url(raw: &str) -> Result<String, String> {
     Ok(base)
 }
 
-pub fn _url(site_url: &str) -> String {
-    format!("{site_url}{METABASE__PATH}")
+pub fn mcp_url(site_url: &str) -> String {
+    format!("{site_url}{METABASE_MCP_PATH}")
 }
 
 fn http_client() -> Result<reqwest::Client, String> {
@@ -176,7 +176,7 @@ pub async fn authorize_with_browser(site_url: &str, opener: &SfBrowserOpener) ->
     let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
     let (client_id, client_secret) = register_client(&client, registration_endpoint, &redirect_uri).await?;
 
-    let resource = _url(&site_url);
+    let resource = mcp_url(&site_url);
     let state = random_url_safe_value();
     let verifier = random_url_safe_value();
     let mut authorize_url = Url::parse(&metadata.authorization_endpoint)
@@ -227,7 +227,7 @@ pub async fn refresh(site_url: &str, tokens: &MetabaseTokenSet) -> Result<Metaba
         ("grant_type", "refresh_token".to_string()),
         ("client_id", tokens.client_id.clone()),
         ("refresh_token", refresh_token.clone()),
-        ("resource", _url(&site_url)),
+        ("resource", mcp_url(&site_url)),
     ];
     if let Some(secret) = &tokens.client_secret {
         form.push(("client_secret", secret.clone()));
@@ -385,10 +385,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalize_site_url_accepts_site_or__url() {
+    fn normalize_site_url_accepts_site_or_mcp_url() {
         assert_eq!(normalize_site_url("metabase.example.com/").unwrap(), "https://metabase.example.com");
         assert_eq!(
-            normalize_site_url("https://metabase.example.com/api/metabase-").unwrap(),
+            normalize_site_url("https://metabase.example.com/api/metabase-mcp").unwrap(),
             "https://metabase.example.com"
         );
         assert_eq!(normalize_site_url("http://10.0.0.1:3000").unwrap(), "http://10.0.0.1:3000");

@@ -90,6 +90,7 @@ export const DATABASE_TYPES = [
   "plugin",
   "salesforce",
   "metabase",
+  "superset",
 ] as const;
 
 export type DatabaseType = (typeof DATABASE_TYPES)[number] | "plugin";

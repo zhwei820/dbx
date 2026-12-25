@@ -2,14 +2,14 @@
 //! server (`execute_sql` tool over MCP streamable HTTP).
 //!
 //! Connection fields: `host` = Metabase site URL (the full MCP URL is also
-//! accepted), `database` = Metabase database id, `password` = the
-//! [`MetabaseTokenSet`] JSON written by the sign-in flow.
+//! accepted), `external_config.databaseId` = Metabase database id, `password`
+//! = the [`MetabaseTokenSet`] JSON written by the sign-in flow.
 //!
 //! Only MySQL-engine databases are supported: metadata is read from
 //! `information_schema` because Metabase's own `metabase://` listings stop at 25
 //! items. Metabase caps native results at its default row limit (2000) and the
 //! response carries no truncation flag, so a full page is reported as
-//! truncated. Statements other than reads are refused before they leave DBX.
+//! truncated.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -19,6 +19,7 @@ use reqwest::{Client as HttpClient, StatusCode};
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
+use super::bi_gateway::{self, cell_string, excerpt, SchemaScope};
 use super::{apply_http_proxy, http_client_builder, json_value_for_js, parse_proxy_url_params, with_connection_timeout};
 use crate::metabase_oauth::{self, MetabaseTokenSet};
 use crate::models::connection::ConnectionConfig;
@@ -68,7 +69,7 @@ pub fn client_from_config(
     timeout: Duration,
 ) -> Result<MetabaseClient, String> {
     let site_url = metabase_oauth::normalize_site_url(&config.host)?;
-    let database_id = parse_database_id(config.database.as_deref().unwrap_or_default())?;
+    let database_id = bi_gateway::database_id_from_external_config(config.external_config.as_ref(), "Metabase")?;
     let tokens = MetabaseTokenSet::from_password(&config.password)?;
     let mcp_url = metabase_oauth::mcp_url(&site_url);
     let (explicit_proxy_url, explicit_no_proxy) = parse_proxy_url_params(config.url_params.as_deref());
@@ -105,17 +106,6 @@ pub async fn test_connection(client: &MetabaseClient, timeout: Duration) -> Resu
     with_connection_timeout("Metabase", timeout, async { client.current_schema().await.map(|_| ()) }).await
 }
 
-fn parse_database_id(raw: &str) -> Result<u64, String> {
-    let raw = raw.trim();
-    if raw.is_empty() {
-        return Err("Metabase database ID is required".into());
-    }
-    raw.parse::<u64>()
-        .ok()
-        .filter(|id| *id > 0)
-        .ok_or_else(|| format!("Metabase database ID must be a positive integer, got '{raw}'"))
-}
-
 impl MetabaseClient {
     pub fn database_id(&self) -> u64 {
         self.database_id
@@ -140,7 +130,7 @@ impl MetabaseClient {
     }
 
     pub async fn execute_query(&self, sql: &str, max_rows: Option<usize>) -> Result<QueryResult, String> {
-        ensure_read_only(sql)?;
+        bi_gateway::ensure_read_only(sql, "Metabase")?;
         let mut result = self.run_sql(sql).await?;
         if let Some(limit) = max_rows.filter(|limit| *limit > 0) {
             if result.rows.len() > limit {
@@ -152,102 +142,22 @@ impl MetabaseClient {
     }
 
     pub async fn list_tables(&self) -> Result<Vec<TableInfo>, String> {
-        let result = self
-            .run_sql(
-                "SELECT TABLE_NAME, TABLE_TYPE, TABLE_COMMENT FROM information_schema.TABLES \
-                 WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME",
-            )
-            .await?;
-        let rows = NamedRows::new(&result);
-        Ok(rows
-            .iter()
-            .map(|row| TableInfo {
-                name: row.string("TABLE_NAME").unwrap_or_default(),
-                table_type: if row.string("TABLE_TYPE").is_some_and(|kind| kind.eq_ignore_ascii_case("VIEW")) {
-                    "VIEW"
-                } else {
-                    "BASE TABLE"
-                }
-                .to_string(),
-                valid: None,
-                comment: row.string("TABLE_COMMENT").filter(|comment| !comment.is_empty()),
-                parent_schema: None,
-                parent_name: None,
-            })
-            .collect())
+        Ok(bi_gateway::tables_from_result(&self.run_sql(&bi_gateway::list_tables_sql(SchemaScope::Current)).await?))
     }
 
     pub async fn get_columns(&self, table: &str) -> Result<Vec<ColumnInfo>, String> {
-        let sql = format!(
-            "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_KEY, EXTRA, COLUMN_COMMENT, \
-             NUMERIC_PRECISION, NUMERIC_SCALE, CHARACTER_MAXIMUM_LENGTH, CHARACTER_SET_NAME, COLLATION_NAME \
-             FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = {} \
-             ORDER BY ORDINAL_POSITION",
-            sql_string_literal(table)
-        );
-        let result = self.run_sql(&sql).await?;
-        let rows = NamedRows::new(&result);
-        Ok(rows
-            .iter()
-            .map(|row| {
-                let key = row.string("COLUMN_KEY").unwrap_or_default();
-                ColumnInfo {
-                    name: row.string("COLUMN_NAME").unwrap_or_default(),
-                    data_type: row.string("COLUMN_TYPE").unwrap_or_default(),
-                    is_nullable: row.string("IS_NULLABLE").is_some_and(|value| value.eq_ignore_ascii_case("YES")),
-                    column_default: row.string("COLUMN_DEFAULT"),
-                    is_primary_key: key.eq_ignore_ascii_case("PRI"),
-                    is_unique: key.eq_ignore_ascii_case("UNI"),
-                    extra: row.string("EXTRA").filter(|extra| !extra.is_empty()),
-                    comment: row.string("COLUMN_COMMENT").filter(|comment| !comment.is_empty()),
-                    numeric_precision: row.i32("NUMERIC_PRECISION"),
-                    numeric_scale: row.i32("NUMERIC_SCALE"),
-                    character_maximum_length: row.i32("CHARACTER_MAXIMUM_LENGTH"),
-                    character_set: row.string("CHARACTER_SET_NAME"),
-                    collation: row.string("COLLATION_NAME"),
-                    ..Default::default()
-                }
-            })
-            .collect())
+        let sql = bi_gateway::columns_sql(SchemaScope::Current, table);
+        Ok(bi_gateway::columns_from_result(&self.run_sql(&sql).await?))
     }
 
     pub async fn list_indexes(&self, table: &str) -> Result<Vec<IndexInfo>, String> {
-        let sql = format!(
-            "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE, INDEX_TYPE, INDEX_COMMENT FROM information_schema.STATISTICS \
-             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = {} ORDER BY INDEX_NAME, SEQ_IN_INDEX",
-            sql_string_literal(table)
-        );
-        let result = self.run_sql(&sql).await?;
-        let rows = NamedRows::new(&result);
-        let mut indexes: Vec<IndexInfo> = Vec::new();
-        for row in rows.iter() {
-            let name = row.string("INDEX_NAME").unwrap_or_default();
-            let column = row.string("COLUMN_NAME").unwrap_or_default();
-            if let Some(index) = indexes.iter_mut().find(|index| index.name == name) {
-                index.columns.push(column);
-                continue;
-            }
-            indexes.push(IndexInfo {
-                is_primary: name == "PRIMARY",
-                is_unique: row.string("NON_UNIQUE").as_deref() == Some("0"),
-                index_type: row.string("INDEX_TYPE"),
-                comment: row.string("INDEX_COMMENT").filter(|comment| !comment.is_empty()),
-                columns: vec![column],
-                name,
-                ..Default::default()
-            });
-        }
-        Ok(indexes)
+        let sql = bi_gateway::indexes_sql(SchemaScope::Current, table);
+        Ok(bi_gateway::indexes_from_result(&self.run_sql(&sql).await?))
     }
 
     pub async fn table_ddl(&self, table: &str) -> Result<String, String> {
-        let result = self.run_sql(&format!("SHOW CREATE TABLE {}", mysql_ident(table))).await?;
-        result
-            .rows
-            .first()
-            .and_then(|row| row.get(1))
-            .and_then(cell_string)
-            .ok_or_else(|| format!("Metabase returned no DDL for '{table}'"))
+        let result = self.run_sql(&bi_gateway::table_ddl_sql(SchemaScope::Current, table)).await?;
+        bi_gateway::ddl_from_result(&result, table).map_err(|error| format!("Metabase: {error}"))
     }
 
     async fn run_sql(&self, sql: &str) -> Result<QueryResult, String> {
@@ -475,96 +385,7 @@ fn parse_execute_sql_result(payload: Value, elapsed_ms: u128) -> Result<QueryRes
     let truncated = rows.len() >= METABASE_DEFAULT_ROW_LIMIT;
     let execution_time_ms =
         payload.get("running_time").and_then(Value::as_u64).map(u128::from).unwrap_or(elapsed_ms);
-    Ok(QueryResult {
-        columns,
-        column_types,
-        rows,
-        execution_time_ms,
-        truncated,
-        ..Default::default()
-    })
-}
-
-/// Allows only statements that start with a read keyword (after comments).
-fn ensure_read_only(sql: &str) -> Result<(), String> {
-    let keyword = leading_keyword(sql);
-    const READ_KEYWORDS: [&str; 6] = ["SELECT", "WITH", "SHOW", "DESC", "DESCRIBE", "EXPLAIN"];
-    if keyword.is_empty() || READ_KEYWORDS.iter().any(|read| keyword.eq_ignore_ascii_case(read)) {
-        return Ok(());
-    }
-    Err(format!("Metabase connections are read-only; '{keyword}' statements are not allowed"))
-}
-
-fn leading_keyword(sql: &str) -> String {
-    let mut rest = sql;
-    loop {
-        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
-        if let Some(after) = rest.strip_prefix("--").or_else(|| rest.strip_prefix('#')) {
-            rest = after.split_once('\n').map(|(_, tail)| tail).unwrap_or("");
-        } else if let Some(after) = rest.strip_prefix("/*") {
-            rest = after.split_once("*/").map(|(_, tail)| tail).unwrap_or("");
-        } else {
-            break;
-        }
-    }
-    rest.chars().take_while(|c| c.is_ascii_alphabetic()).collect()
-}
-
-fn sql_string_literal(value: &str) -> String {
-    format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
-}
-
-fn mysql_ident(value: &str) -> String {
-    format!("`{}`", value.replace('`', "``"))
-}
-
-fn cell_string(value: &Value) -> Option<String> {
-    match value {
-        Value::Null => None,
-        Value::String(text) => Some(text.clone()),
-        other => Some(other.to_string()),
-    }
-}
-
-fn excerpt(text: &str) -> String {
-    let mut excerpt: String = text.chars().take(500).collect();
-    if text.chars().count() > 500 {
-        excerpt.push('…');
-    }
-    excerpt
-}
-
-/// Row access by column name, case-insensitive (Metabase upper-cases
-/// `information_schema` column names).
-struct NamedRows<'a> {
-    columns: Vec<String>,
-    rows: &'a [Vec<Value>],
-}
-
-struct NamedRow<'a> {
-    columns: &'a [String],
-    row: &'a [Value],
-}
-
-impl<'a> NamedRows<'a> {
-    fn new(result: &'a QueryResult) -> Self {
-        Self { columns: result.columns.iter().map(|name| name.to_ascii_uppercase()).collect(), rows: &result.rows }
-    }
-
-    fn iter(&self) -> impl Iterator<Item = NamedRow<'_>> {
-        self.rows.iter().map(|row| NamedRow { columns: &self.columns, row })
-    }
-}
-
-impl NamedRow<'_> {
-    fn string(&self, column: &str) -> Option<String> {
-        let index = self.columns.iter().position(|name| name == column)?;
-        self.row.get(index).and_then(cell_string)
-    }
-
-    fn i32(&self, column: &str) -> Option<i32> {
-        self.string(column).and_then(|value| value.parse::<i64>().ok()).and_then(|value| i32::try_from(value).ok())
-    }
+    Ok(bi_gateway::query_result(columns, column_types, rows, execution_time_ms, truncated))
 }
 
 pub async fn list_databases(client: &MetabaseClient) -> Result<Vec<DatabaseInfo>, String> {
@@ -575,24 +396,6 @@ pub async fn list_databases(client: &MetabaseClient) -> Result<Vec<DatabaseInfo>
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn read_only_guard_allows_reads_and_rejects_writes() {
-        for sql in [
-            "SELECT 1",
-            "  -- note\n select * from t",
-            "/* x */ WITH a AS (SELECT 1) SELECT * FROM a",
-            "(SELECT 1) UNION (SELECT 2)",
-            "show tables",
-            "EXPLAIN SELECT 1",
-            "",
-        ] {
-            assert!(ensure_read_only(sql).is_ok(), "{sql}");
-        }
-        for sql in ["DELETE FROM t", "update t set a = 1", "# c\nDROP TABLE t", "INSERT INTO t VALUES (1)", "SET @a = 1"] {
-            assert!(ensure_read_only(sql).is_err(), "{sql}");
-        }
-    }
 
     #[test]
     fn sse_body_yields_matching_response() {
@@ -641,30 +444,4 @@ mod tests {
         assert!(parse_execute_sql_result(payload, 0).unwrap().truncated);
     }
 
-    #[test]
-    fn named_rows_are_case_insensitive() {
-        let result = QueryResult {
-            columns: vec!["column_name".into(), "IS_NULLABLE".into()],
-            rows: vec![vec![json!("id"), json!("NO")]],
-            ..Default::default()
-        };
-        let rows = NamedRows::new(&result);
-        let row = rows.iter().next().unwrap();
-        assert_eq!(row.string("COLUMN_NAME").as_deref(), Some("id"));
-        assert_eq!(row.string("IS_NULLABLE").as_deref(), Some("NO"));
-    }
-
-    #[test]
-    fn database_id_must_be_positive_integer() {
-        assert_eq!(parse_database_id(" 87 ").unwrap(), 87);
-        assert!(parse_database_id("").is_err());
-        assert!(parse_database_id("0").is_err());
-        assert!(parse_database_id("abc").is_err());
-    }
-
-    #[test]
-    fn sql_literals_escape_quotes() {
-        assert_eq!(sql_string_literal("o'k\\"), "'o''k\\\\'");
-        assert_eq!(mysql_ident("a`b"), "`a``b`");
-    }
 }
