@@ -33,6 +33,8 @@ export const DATABASE_NAMESPACE_CREATION_MATRIX = {
   easysearch: { deferred: "index creation is not modeled as database creation" },
   meilisearch: { deferred: "index creation is not modeled as database creation" },
   salesforce: { deferred: "Salesforce orgs do not expose database creation through SOQL" },
+  metabase: { deferred: "Metabase connections are read-only" },
+  superset: { deferred: "Superset connections are read-only" },
   solr: { deferred: "core creation is not modeled as database creation" },
   couchdb: { deferred: "database creation is not modeled as SQL database creation" },
   hbase: { deferred: "namespace creation needs dedicated HBase namespace options" },

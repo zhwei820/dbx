@@ -152,6 +152,8 @@ export function sqlFormatDialectForDbType(dbType: string | null | undefined): Sq
     // where the generic grammar only guesses.
     case "doris":
     case "starrocks":
+    case "metabase":
+    case "superset":
       return "mysql";
     case "postgres":
     case "kwdb":

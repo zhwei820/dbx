@@ -292,6 +292,8 @@ export function supportsTableTruncate(dbType?: DatabaseType): boolean {
     dbType !== "victoriametrics" &&
     dbType !== "manticoresearch" &&
     dbType !== "salesforce" &&
+    dbType !== "metabase" &&
+    dbType !== "superset" &&
     dbType !== "neo4j" &&
     dbType !== "nebula"
   );

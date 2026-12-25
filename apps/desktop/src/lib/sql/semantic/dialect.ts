@@ -217,6 +217,8 @@ export function sqlSemanticDialectFor(options: { databaseType?: DatabaseType; di
     case "uxdb":
       return SQL_SEMANTIC_DIALECTS.postgres;
     case "mysql":
+    case "metabase":
+    case "superset":
       return SQL_SEMANTIC_DIALECTS.mysql;
     case "sqlserver":
       return SQL_SEMANTIC_DIALECTS.sqlserver;

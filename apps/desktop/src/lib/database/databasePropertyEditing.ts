@@ -34,6 +34,8 @@ export const DATABASE_PROPERTY_EDITING_MATRIX = {
   easysearch: { deferred: "index settings are not database properties" },
   meilisearch: { deferred: "index settings are not database properties" },
   salesforce: { deferred: "sObject metadata is managed in Salesforce Setup" },
+  metabase: { deferred: "Metabase connections are read-only" },
+  superset: { deferred: "Superset connections are read-only" },
   solr: { deferred: "core settings are not database properties" },
   couchdb: { deferred: "database settings are not SQL database properties" },
   hbase: { deferred: "namespace and table properties need a dedicated HBase workflow" },

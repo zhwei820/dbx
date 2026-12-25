@@ -235,6 +235,7 @@ import { isSchemaAware, isSingleDatabase, supportsDataDictionary, supportsShowSy
 import { normalizeConnectionIdentityFields, normalizeConnectionScope, normalizeConnectionTimeouts } from "@/lib/connection/connectionSubmitNormalization";
 import { databaseConnectionFormKind, databaseManifestEntry } from "@/lib/database/databaseDriverManifest";
 import VisibleSchemasDialog from "@/components/sidebar/VisibleSchemasDialog.vue";
+import BiGatewayConnectionFields from "@/components/connection/BiGatewayConnectionFields.vue";
 import CloudflareD1ConnectionFields from "@/components/connection/CloudflareD1ConnectionFields.vue";
 import SpannerConnectionFields from "@/components/connection/SpannerConnectionFields.vue";
 import { oceanbaseModeConnectionPatch, oceanbaseSubModeFromConfig } from "@/lib/database/oceanbaseConnectionMode";
@@ -4786,6 +4787,7 @@ const hasRequiredConnectionTarget = computed(() => {
   if (form.value.db_type === "nacos") return !!nacosServerAddr.value.trim();
   if (form.value.db_type === "consul") return !!consulServerAddr.value.trim();
   if (isCloudflareD1Connection(form.value)) return hasCloudflareD1Credentials(form.value);
+  if (form.value.db_type === "metabase" || form.value.db_type === "superset") return !!form.value.host.trim();
   // Cloud Spanner has no host to fall back on: the resource path is the target.
   if (isSpannerConnection(form.value)) return hasSpannerResourcePath(form.value);
   if (isH2FileMode.value) return !!(form.value.host.trim() || h2FilePathFromJdbcUrl(form.value.connection_string));
@@ -9668,6 +9670,17 @@ function openExternalUrl(url: string) {
                       <Label :class="connectionLabelClass">{{ t("connection.urlParams") }}</Label>
                       <Input v-model="form.url_params" class="col-span-3" :placeholder="t('connection.tursoUrlParamsPlaceholder')" />
                     </div>
+                  </template>
+
+                  <template v-else-if="form.db_type === 'metabase' || form.db_type === 'superset'">
+                    <BiGatewayConnectionFields
+                      v-model:host="form.host"
+                      v-model:username="form.username"
+                      v-model:password="form.password"
+                      v-model:external-config="form.external_config"
+                      :db-type="form.db_type"
+                      :is-desktop="isDesktop"
+                    />
                   </template>
 
                   <template v-else-if="form.db_type === 'cloudflare-d1'">

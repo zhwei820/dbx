@@ -113,6 +113,8 @@ export const SQL_REGION_DOLLAR_QUOTES = {
   spark: "none",
   plugin: "none",
   salesforce: "none",
+  metabase: "none",
+  superset: "none",
 } satisfies Record<DatabaseType, SqlRegionDollarQuotes>;
 
 // Every source chooses a string policy as well as a dollar policy. `adapter`
@@ -223,6 +225,8 @@ export const SQL_REGION_STRING_POLICIES = {
   spark: "spark",
   plugin: "adapter",
   salesforce: "adapter",
+  metabase: "adapter",
+  superset: "adapter",
 } satisfies Record<DatabaseType, SqlRegionStringPolicy>;
 
 // Comment rules are independent of string quoting. `legacy` explicitly retains
@@ -335,6 +339,8 @@ export const SQL_REGION_COMMENT_POLICIES = {
   spark: "spark",
   plugin: "excluded",
   salesforce: "excluded",
+  metabase: "mysql",
+  superset: "mysql",
 } satisfies Record<DatabaseType, SqlRegionCommentPolicy>;
 
 // Identifier delimiters need their own inventory: the highlighting adapter may
@@ -446,6 +452,8 @@ export const SQL_REGION_IDENTIFIER_POLICIES = {
   spark: "backtick",
   plugin: "excluded",
   salesforce: "excluded",
+  metabase: "backtick",
+  superset: "backtick",
 } satisfies Record<DatabaseType, SqlRegionIdentifierPolicy>;
 
 export function supportsSqlRegionFolding(databaseType?: DatabaseType): boolean {
