@@ -1893,6 +1893,11 @@ export async function changeExpiredPassword(config: ConnectionConfig, newPasswor
 // Salesforce OAuth (browser redirect + device-code flows)
 // ---------------------------------------------------------------------------
 
+/** Returns the Metabase token set JSON stored in the connection `password`. */
+export async function metabaseOauthBrowserAuthorize(siteUrl: string): Promise<string> {
+  return invokeBackend("metabase_oauth_browser_authorize", { siteUrl });
+}
+
 export async function salesforceOauthBrowserAuthorize(params: SalesforceOAuthAuthorizeParams): Promise<SalesforceOAuthToken> {
   return invokeBackend("salesforce_oauth_browser_authorize", { params });
 }

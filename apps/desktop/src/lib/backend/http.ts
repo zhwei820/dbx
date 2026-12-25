@@ -584,6 +584,10 @@ export async function changeExpiredPassword(config: ConnectionConfig, newPasswor
 // The HTTP endpoints mirror the Tauri commands one-for-one so `api.ts` can
 // forward both transports through the same surface.
 
+export async function metabaseOauthBrowserAuthorize(_siteUrl: string): Promise<string> {
+  throw new Error("Metabase sign-in is only available in the desktop app.");
+}
+
 export async function salesforceOauthBrowserAuthorize(params: SalesforceOAuthAuthorizeParams): Promise<SalesforceOAuthToken> {
   return post("/api/connection/salesforce-oauth-browser-authorize", { params });
 }

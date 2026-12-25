@@ -2897,6 +2897,7 @@ pub fn run() {
             commands::connection::change_expired_password,
             commands::connection::connection_parameters,
             commands::connection::test_ssh_tunnel,
+            commands::metabase_oauth::metabase_oauth_browser_authorize,
             commands::salesforce_oauth::salesforce_oauth_browser_authorize,
             commands::salesforce_oauth::salesforce_oauth_device_start,
             commands::salesforce_oauth::salesforce_oauth_device_poll,
