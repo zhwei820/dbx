@@ -2675,6 +2675,17 @@ async fn do_execute_typed(
             }
             result
         }
+        PoolKind::Metabase(client) => {
+            let client = client.clone();
+            let max_rows = options.max_rows;
+            wait_for_query_opt(cancel_token, query_timeout, client.execute_query(sql, max_rows)).await
+        }
+        PoolKind::Superset(client) => {
+            let client = client.clone();
+            let max_rows = options.max_rows;
+            let schema = database.filter(|database| !database.trim().is_empty());
+            wait_for_query_opt(cancel_token, query_timeout, client.execute_query(schema, sql, max_rows)).await
+        }
         PoolKind::Salesforce(client) => {
             let client = client.clone();
             let sql = sql.to_string();
@@ -6554,6 +6565,8 @@ fn pool_kind_has_transactional_path(pool: &PoolKind) -> bool {
         | PoolKind::CouchDb(_)
         | PoolKind::Meilisearch(_)
         | PoolKind::Salesforce(_)
+        | PoolKind::Metabase(_)
+        | PoolKind::Superset(_)
         | PoolKind::VectorDb(_)
         | PoolKind::InfluxDb(_)
         | PoolKind::InfluxDb3(_)
@@ -6958,6 +6971,8 @@ fn batch_transaction_path(pool: &PoolKind) -> BatchTransactionPath {
         | PoolKind::CouchDb(_)
         | PoolKind::Meilisearch(_)
         | PoolKind::Salesforce(_)
+        | PoolKind::Metabase(_)
+        | PoolKind::Superset(_)
         | PoolKind::VectorDb(_)
         | PoolKind::InfluxDb(_)
         | PoolKind::InfluxDb3(_)
