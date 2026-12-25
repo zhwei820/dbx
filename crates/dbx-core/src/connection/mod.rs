@@ -142,6 +142,8 @@ pub enum PoolKind {
     CouchDb(db::couchdb_driver::CouchDbClient),
     Meilisearch(db::meilisearch_driver::MeilisearchClient),
     Salesforce(db::salesforce_driver::SfClient),
+    Metabase(db::metabase_driver::MetabaseClient),
+    Superset(db::superset_driver::SupersetClient),
     HBase(db::hbase_driver::HBaseClient),
     VectorDb(db::vector_driver::VectorClient),
     InfluxDb(db::influxdb_driver::InfluxdbClient),
@@ -4231,6 +4233,18 @@ impl AppState {
                 db::meilisearch_driver::test_connection(&client, connect_timeout).await?;
                 PoolKind::Meilisearch(client)
             }
+            DatabaseType::Metabase => {
+                let http_proxy = clickhouse_http_proxy(runtime_proxy.as_ref())?;
+                PoolKind::Metabase(
+                    db::metabase_driver::connect_with_proxy(&db_config, http_proxy, connect_timeout).await?,
+                )
+            }
+            DatabaseType::Superset => {
+                let http_proxy = clickhouse_http_proxy(runtime_proxy.as_ref())?;
+                PoolKind::Superset(
+                    db::superset_driver::connect_with_proxy(&db_config, http_proxy, connect_timeout).await?,
+                )
+            }
             DatabaseType::Salesforce => {
                 let client = db::salesforce_driver::SfClient::from_config(
                     &url,
@@ -6262,6 +6276,28 @@ impl AppState {
                         }
                     }
                 }
+                PoolKind::Metabase(client) => {
+                    let client = client.clone();
+                    let timeout = crate::db::connection_timeout();
+                    match db::metabase_driver::test_connection(&client, timeout).await {
+                        Ok(()) => false,
+                        Err(err) => {
+                            log::warn!("Metabase connection pool '{pool_key}' is stale: {err}");
+                            true
+                        }
+                    }
+                }
+                PoolKind::Superset(client) => {
+                    let client = client.clone();
+                    let timeout = crate::db::connection_timeout();
+                    match db::superset_driver::test_connection(&client, timeout).await {
+                        Ok(()) => false,
+                        Err(err) => {
+                            log::warn!("Superset connection pool '{pool_key}' is stale: {err}");
+                            true
+                        }
+                    }
+                }
                 PoolKind::HBase(client) => {
                     let client = client.clone();
                     let timeout = crate::db::connection_timeout();
@@ -7916,6 +7952,20 @@ impl AppState {
                         }
                     }
                 }
+                PoolKind::Metabase(client) => match db::metabase_driver::test_connection(client, timeout).await {
+                    Ok(()) => true,
+                    Err(e) => {
+                        log::warn!("Metabase connection pool '{key}' is unhealthy: {e}");
+                        false
+                    }
+                },
+                PoolKind::Superset(client) => match db::superset_driver::test_connection(client, timeout).await {
+                    Ok(()) => true,
+                    Err(e) => {
+                        log::warn!("Superset connection pool '{key}' is unhealthy: {e}");
+                        false
+                    }
+                },
                 PoolKind::HBase(client) => match db::hbase_driver::test_connection(client, timeout).await {
                     Ok(_) => true,
                     Err(e) => {
@@ -8501,6 +8551,8 @@ enum KeepaliveTarget {
     Elasticsearch(db::elasticsearch_driver::EsClient),
     Easysearch(db::easysearch_driver::EasysearchClient),
     Salesforce(db::salesforce_driver::SfClient),
+    Metabase(db::metabase_driver::MetabaseClient),
+    Superset(db::superset_driver::SupersetClient),
     Solr(db::solr_driver::SolrClient),
     CouchDb(db::couchdb_driver::CouchDbClient),
     HBase(db::hbase_driver::HBaseClient),
@@ -8672,6 +8724,8 @@ fn keepalive_target_from_pool(pool: &PoolKind, config: &ConnectionConfig) -> Opt
         PoolKind::Elasticsearch(client) => Some(KeepaliveTarget::Elasticsearch(client.clone())),
         PoolKind::Easysearch(client) => Some(KeepaliveTarget::Easysearch(client.clone())),
         PoolKind::Salesforce(client) => Some(KeepaliveTarget::Salesforce(client.clone())),
+        PoolKind::Metabase(client) => Some(KeepaliveTarget::Metabase(client.clone())),
+        PoolKind::Superset(client) => Some(KeepaliveTarget::Superset(client.clone())),
         PoolKind::Solr(client) => Some(KeepaliveTarget::Solr(client.clone())),
         PoolKind::CouchDb(client) => Some(KeepaliveTarget::CouchDb(client.clone())),
         PoolKind::HBase(client) => Some(KeepaliveTarget::HBase(client.clone())),
@@ -8729,6 +8783,12 @@ async fn ping_keepalive_target(target: &mut KeepaliveTarget, timeout: Duration) 
         }
         KeepaliveTarget::Salesforce(client) => {
             db::salesforce_driver::SfClient::test_connection(client, timeout).await.map_err(Into::into)
+        }
+        KeepaliveTarget::Metabase(client) => {
+            db::metabase_driver::test_connection(client, timeout).await.map_err(Into::into)
+        }
+        KeepaliveTarget::Superset(client) => {
+            db::superset_driver::test_connection(client, timeout).await.map_err(Into::into)
         }
         KeepaliveTarget::Solr(client) => db::solr_driver::test_connection(client, timeout).await.map_err(Into::into),
         KeepaliveTarget::CouchDb(client) => {
@@ -9339,6 +9399,8 @@ fn clone_pool_kind(pool: &PoolKind) -> PoolKind {
         PoolKind::CouchDb(client) => PoolKind::CouchDb(client.clone()),
         PoolKind::Meilisearch(client) => PoolKind::Meilisearch(client.clone()),
         PoolKind::Salesforce(client) => PoolKind::Salesforce(client.clone()),
+        PoolKind::Metabase(client) => PoolKind::Metabase(client.clone()),
+        PoolKind::Superset(client) => PoolKind::Superset(client.clone()),
         PoolKind::HBase(client) => PoolKind::HBase(client.clone()),
         PoolKind::VectorDb(client) => PoolKind::VectorDb(client.clone()),
         PoolKind::InfluxDb(client) => PoolKind::InfluxDb(client.clone()),
@@ -9418,6 +9480,12 @@ async fn close_pool_kind_inner(pool: PoolKind, report_completion: bool) -> Resul
             drop(client);
         }
         PoolKind::Salesforce(client) => {
+            drop(client);
+        }
+        PoolKind::Metabase(client) => {
+            drop(client);
+        }
+        PoolKind::Superset(client) => {
             drop(client);
         }
         PoolKind::HBase(client) => {
