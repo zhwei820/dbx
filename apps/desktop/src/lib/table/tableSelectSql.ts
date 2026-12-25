@@ -123,7 +123,9 @@ export function quoteTableIdentifier(databaseType: DatabaseType | undefined, nam
     databaseType === "access" ||
     databaseType === "doris" ||
     databaseType === "starrocks" ||
-    databaseType === "goldendb"
+    databaseType === "goldendb" ||
+    databaseType === "metabase" ||
+    databaseType === "superset"
   )
     return `\`${name.replace(/`/g, "``")}\``;
   if ((databaseType === "informix" || databaseType === "gbase8s") && /^[A-Za-z_][A-Za-z0-9_$]*$/.test(name)) return name;
@@ -169,6 +171,8 @@ function requiresIdentifierQuote(databaseType: DatabaseType | undefined, name: s
     case "doris":
     case "starrocks":
     case "goldendb":
+    case "metabase":
+    case "superset":
       return requiresMysqlIdentifierQuote(name);
     case "oracle":
     case "oceanbase-oracle":

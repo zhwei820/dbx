@@ -142,6 +142,8 @@ pub fn uses_backtick_identifier_quoting(database_type: Option<DatabaseType>) -> 
             | DatabaseType::Goldendb
             | DatabaseType::StarRocks
             | DatabaseType::ManticoreSearch
+            | DatabaseType::Metabase
+            | DatabaseType::Superset
             | DatabaseType::Hive
             | DatabaseType::Kyuubi
             | DatabaseType::Impala
