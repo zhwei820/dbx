@@ -239,7 +239,7 @@ import { savedSqlErrorMessage } from "@/lib/savedSql/savedSqlErrors";
 import { subscribeSavedSqlLibraryChanges } from "@/lib/savedSql/savedSqlLibraryEvents";
 import { savedSqlDefaultTargetForWrite } from "@/lib/savedSql/savedSqlExecutionTarget";
 import { savedSqlDatabaseScopeKey } from "@/lib/savedSql/savedSqlDatabaseTree";
-import { uniqueSavedSqlExportFileName } from "@/lib/savedSql/savedSqlExport";
+import { savedSqlExportFileName, uniqueSavedSqlExportFileName } from "@/lib/savedSql/savedSqlExport";
 import { countActiveUpdateBlockingTasks } from "@/lib/app/appUpdateTaskGuard";
 import { initSavedSqlEditorPositions, refreshSavedSqlEditorPositions } from "@/lib/app/savedSqlEditorPosition";
 import { consumeDetachedTabTransfer, markTabWindowTransferAccepted, tabWindowTransferEntries } from "@/lib/tabs/tabWindowTransfer";
