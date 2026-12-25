@@ -222,15 +222,46 @@ pub fn excerpt(text: &str) -> String {
     excerpt
 }
 
-/// The BI-tool database id stored in `external_config.databaseId`.
-pub fn database_id_from_external_config(external_config: Option<&Value>, product: &str) -> Result<u64, String> {
-    let raw = external_config.and_then(|config| config.get("databaseId"));
-    let parsed = match raw {
+/// The optional BI-tool database id in `external_config.databaseId`. Absent
+/// means "list every database"; present but not a positive integer is an error.
+pub fn database_id_from_external_config(external_config: Option<&Value>, product: &str) -> Result<Option<u64>, String> {
+    let parsed = match external_config.and_then(|config| config.get("databaseId")) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(text)) if text.trim().is_empty() => return Ok(None),
         Some(Value::Number(number)) => number.as_u64(),
         Some(Value::String(text)) => text.trim().parse::<u64>().ok(),
-        _ => None,
+        Some(_) => None,
     };
-    parsed.filter(|id| *id > 0).ok_or_else(|| format!("{product} database ID is required (a positive integer)"))
+    parsed
+        .filter(|id| *id > 0)
+        .map(Some)
+        .ok_or_else(|| format!("{product} database ID must be a positive integer"))
+}
+
+/// A DBX database node backed by a BI-tool database (and, for Superset, one of
+/// its schemas).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseNode {
+    pub name: String,
+    pub database_id: u64,
+    pub schema: Option<String>,
+}
+
+/// Makes node names unique: every node whose name is shared gets ` #<id>`.
+pub fn dedupe_node_names(nodes: &mut [DatabaseNode]) {
+    let mut counts = std::collections::HashMap::<String, usize>::new();
+    for node in nodes.iter() {
+        *counts.entry(node.name.clone()).or_default() += 1;
+    }
+    for node in nodes.iter_mut() {
+        if counts.get(&node.name).copied().unwrap_or(0) > 1 {
+            node.name = format!("{} #{}", node.name, node.database_id);
+        }
+    }
+}
+
+pub fn find_node<'a>(nodes: &'a [DatabaseNode], name: &str) -> Option<&'a DatabaseNode> {
+    nodes.iter().find(|node| node.name == name)
 }
 
 /// Row access by column name, case-insensitive (BI tools may upper-case
@@ -345,10 +376,22 @@ mod tests {
     }
 
     #[test]
-    fn database_id_reads_number_or_string() {
-        assert_eq!(database_id_from_external_config(Some(&json!({ "databaseId": 87 })), "X").unwrap(), 87);
-        assert_eq!(database_id_from_external_config(Some(&json!({ "databaseId": " 23 " })), "X").unwrap(), 23);
+    fn database_id_is_optional_but_validated() {
+        assert_eq!(database_id_from_external_config(Some(&json!({ "databaseId": 87 })), "X").unwrap(), Some(87));
+        assert_eq!(database_id_from_external_config(Some(&json!({ "databaseId": " 23 " })), "X").unwrap(), Some(23));
+        assert_eq!(database_id_from_external_config(None, "X").unwrap(), None);
+        assert_eq!(database_id_from_external_config(Some(&json!({ "databaseId": "" })), "X").unwrap(), None);
         assert!(database_id_from_external_config(Some(&json!({ "databaseId": 0 })), "X").is_err());
-        assert!(database_id_from_external_config(None, "X").is_err());
+        assert!(database_id_from_external_config(Some(&json!({ "databaseId": "abc" })), "X").is_err());
+    }
+
+    #[test]
+    fn duplicate_node_names_get_ids() {
+        let node = |name: &str, id| DatabaseNode { name: name.into(), database_id: id, schema: None };
+        let mut nodes = vec![node("audit", 102), node("audit", 138), node("risk", 7)];
+        dedupe_node_names(&mut nodes);
+        assert_eq!(nodes.iter().map(|node| node.name.as_str()).collect::<Vec<_>>(), vec!["audit #102", "audit #138", "risk"]);
+        assert_eq!(find_node(&nodes, "audit #138").map(|node| node.database_id), Some(138));
+        assert!(find_node(&nodes, "audit").is_none());
     }
 }

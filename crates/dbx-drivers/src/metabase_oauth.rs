@@ -30,9 +30,10 @@ const BROWSER_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 const CALLBACK_PATH: &str = "/callback";
 const MAX_CALLBACK_REQUEST_BYTES: usize = 16 * 1024;
-/// `execute_sql` needs `agent:sql:execute`; `read_resource` / `search` back the
-/// database picker.
-const OAUTH_SCOPES: &str = "agent:sql:execute agent:resource:read agent:search";
+/// `execute_sql` needs `agent:sql:execute`. `mb:full` lets the same token call
+/// REST `/api/database`, the only complete database listing (the MCP one stops
+/// at 25 items).
+const OAUTH_SCOPES: &str = "mb:full agent:sql:execute agent:resource:read agent:search";
 /// Refresh this long before the advertised expiry so an in-flight request does
 /// not race the deadline.
 const EXPIRY_SKEW_SECS: u64 = 60;
