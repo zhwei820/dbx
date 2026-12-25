@@ -8,8 +8,8 @@ import PasswordInput from "@/components/ui/PasswordInput.vue";
 import * as api from "@/lib/backend/api";
 
 // Metabase signs in through the browser (the token set JSON lands in `password`);
-// Superset uses a plain username/password. Both keep the BI tool's database id
-// in `external_config.databaseId`.
+// Superset uses a plain username/password. Both keep the optional BI-tool
+// database id in `external_config.databaseId` (empty = list every database).
 const props = defineProps<{ dbType: "metabase" | "superset"; isDesktop: boolean }>();
 const host = defineModel<string>("host", { required: true });
 const username = defineModel<string>("username", { required: true });
@@ -69,7 +69,7 @@ async function signInMetabase() {
 
   <div class="grid grid-cols-4 items-center gap-4">
     <Label class="justify-self-start text-left">{{ t("connection.biDatabaseId") }}</Label>
-    <Input v-model="databaseId" class="col-span-3" inputmode="numeric" placeholder="87" />
+    <Input v-model="databaseId" class="col-span-3" inputmode="numeric" :placeholder="t('connection.biDatabaseIdOptional')" />
   </div>
   <div class="grid grid-cols-4 items-start gap-4">
     <span />

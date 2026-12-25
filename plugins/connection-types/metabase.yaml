@@ -10,8 +10,6 @@ singleConnectionPool: true
 metadataConnectionScoped: false
 skipTcpProbe: true
 defaultPort: 443
-traits:
-  singleDatabase: true
 supportLevel: operate
 capabilities:
   queryExecution: true

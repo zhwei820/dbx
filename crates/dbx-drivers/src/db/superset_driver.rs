@@ -3,9 +3,10 @@
 //! (`provider: db`).
 //!
 //! Connection fields: `host` = Superset site URL, `username` / `password` =
-//! Superset account, `external_config.databaseId` = Superset database id. The
-//! schemas Superset exposes for that database are listed as DBX databases and
-//! the selected one is sent as the SQL Lab `schema`.
+//! Superset account, optional `external_config.databaseId`. With a database id
+//! its schemas are listed as DBX databases; without it every MySQL-engine
+//! database the account can see is listed as `<database>/<schema>` nodes. The
+//! node's schema is sent as the SQL Lab `schema`.
 //!
 //! Only MySQL-engine databases are supported (metadata comes from
 //! `information_schema`). Queries run synchronously (`runAsync: false`); a
@@ -18,7 +19,7 @@ use reqwest::{Client as HttpClient, Method, StatusCode};
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use super::bi_gateway::{self, cell_string, excerpt, SchemaScope};
+use super::bi_gateway::{self, cell_string, excerpt, DatabaseNode, SchemaScope};
 use super::{apply_http_proxy, http_client_builder, json_value_for_js, parse_proxy_url_params, with_connection_timeout};
 use crate::models::connection::ConnectionConfig;
 use crate::types::{ColumnInfo, DatabaseInfo, IndexInfo, QueryResult, TableInfo};
@@ -29,12 +30,15 @@ const CSRF_PATH: &str = "/api/v1/security/csrf_token/";
 const EXECUTE_PATH: &str = "/api/v1/sqllab/execute/";
 /// Superset's `limitingFactor` values meaning rows were cut.
 const LIMITED_FACTORS: [&str; 3] = ["QUERY", "DROPDOWN", "QUERY_AND_DROPDOWN"];
+const SUPPORTED_BACKENDS: [&str; 2] = ["mysql", "mariadb"];
+const DATABASE_PAGE_SIZE: usize = 100;
 
 #[derive(Clone)]
 pub struct SupersetClient {
     http: HttpClient,
     site_url: String,
-    database_id: u64,
+    fixed_database_id: Option<u64>,
+    nodes: Arc<Mutex<Option<Vec<DatabaseNode>>>>,
     username: String,
     password: String,
     session: Arc<Mutex<Option<SupersetSession>>>,
@@ -51,7 +55,7 @@ impl std::fmt::Debug for SupersetClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SupersetClient")
             .field("site_url", &self.site_url)
-            .field("database_id", &self.database_id)
+            .field("fixed_database_id", &self.fixed_database_id)
             .field("username", &self.username)
             .finish()
     }
@@ -76,7 +80,8 @@ pub fn client_from_config(
     timeout: Duration,
 ) -> Result<SupersetClient, String> {
     let site_url = normalize_site_url(&config.host)?;
-    let database_id = bi_gateway::database_id_from_external_config(config.external_config.as_ref(), "Superset")?;
+    let fixed_database_id =
+        bi_gateway::database_id_from_external_config(config.external_config.as_ref(), "Superset")?;
     if config.username.trim().is_empty() || config.password.is_empty() {
         return Err("Superset username and password are required".into());
     }
@@ -92,7 +97,8 @@ pub fn client_from_config(
     Ok(SupersetClient {
         http,
         site_url,
-        database_id,
+        fixed_database_id,
+        nodes: Arc::new(Mutex::new(None)),
         username: config.username.trim().to_string(),
         password: config.password.clone(),
         session: Arc::new(Mutex::new(None)),
@@ -111,12 +117,14 @@ pub async fn connect_with_proxy(
 
 pub async fn test_connection(client: &SupersetClient, timeout: Duration) -> Result<(), String> {
     with_connection_timeout("Superset", timeout, async {
-        client.run_sql(None, "SELECT 1", Some(1)).await.map(|_| ()).map_err(|error| {
-            format!(
-                "Superset database {} could not run a query (SQL Lab access to this database is required): {error}",
-                client.database_id
-            )
-        })
+        match client.fixed_database_id {
+            Some(database_id) => client.run_sql(database_id, None, "SELECT 1", Some(1)).await.map(|_| ()).map_err(|error| {
+                format!(
+                    "Superset database {database_id} could not run a query (SQL Lab access to this database is required): {error}"
+                )
+            }),
+            None => client.list_superset_databases(Some(1)).await.map(|_| ()),
+        }
     })
     .await
 }
@@ -136,55 +144,146 @@ fn normalize_site_url(raw: &str) -> Result<String, String> {
 }
 
 impl SupersetClient {
-    /// Schemas Superset allows for this database (its own schema allow-list
-    /// and permissions apply).
+    /// Refetches the node list so new databases/schemas show up on a sidebar
+    /// refresh. Schemas follow Superset's own allow-list and permissions.
     pub async fn list_databases(&self) -> Result<Vec<DatabaseInfo>, String> {
-        let path = format!("/api/v1/database/{}/schemas/", self.database_id);
-        let value = self.api(Method::GET, &path, None).await?;
-        let schemas = value.get("result").and_then(Value::as_array).cloned().unwrap_or_default();
-        Ok(schemas
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|name| DatabaseInfo { name: name.to_string(), ..Default::default() })
-            .collect())
+        let nodes = self.refresh_nodes().await?;
+        Ok(nodes.into_iter().map(|node| DatabaseInfo { name: node.name, ..Default::default() }).collect())
     }
 
     pub async fn execute_query(
         &self,
-        schema: Option<&str>,
+        database: Option<&str>,
         sql: &str,
         max_rows: Option<usize>,
     ) -> Result<QueryResult, String> {
         bi_gateway::ensure_read_only(sql, "Superset")?;
-        self.run_sql(schema, sql, max_rows).await
+        let (database_id, schema) = self.resolve(database).await?;
+        self.run_sql(database_id, schema.as_deref(), sql, max_rows).await
     }
 
-    pub async fn list_tables(&self, schema: &str) -> Result<Vec<TableInfo>, String> {
-        let result = self.run_sql(Some(schema), &bi_gateway::list_tables_sql(SchemaScope::Named(schema)), None).await?;
-        Ok(bi_gateway::tables_from_result(&result))
+    pub async fn list_tables(&self, database: &str) -> Result<Vec<TableInfo>, String> {
+        let (database_id, schema) = self.resolve(Some(database)).await?;
+        let sql = bi_gateway::list_tables_sql(scope(&schema));
+        Ok(bi_gateway::tables_from_result(&self.run_sql(database_id, schema.as_deref(), &sql, None).await?))
     }
 
-    pub async fn get_columns(&self, schema: &str, table: &str) -> Result<Vec<ColumnInfo>, String> {
-        let sql = bi_gateway::columns_sql(SchemaScope::Named(schema), table);
-        Ok(bi_gateway::columns_from_result(&self.run_sql(Some(schema), &sql, None).await?))
+    pub async fn get_columns(&self, database: &str, table: &str) -> Result<Vec<ColumnInfo>, String> {
+        let (database_id, schema) = self.resolve(Some(database)).await?;
+        let sql = bi_gateway::columns_sql(scope(&schema), table);
+        Ok(bi_gateway::columns_from_result(&self.run_sql(database_id, schema.as_deref(), &sql, None).await?))
     }
 
-    pub async fn list_indexes(&self, schema: &str, table: &str) -> Result<Vec<IndexInfo>, String> {
-        let sql = bi_gateway::indexes_sql(SchemaScope::Named(schema), table);
-        Ok(bi_gateway::indexes_from_result(&self.run_sql(Some(schema), &sql, None).await?))
+    pub async fn list_indexes(&self, database: &str, table: &str) -> Result<Vec<IndexInfo>, String> {
+        let (database_id, schema) = self.resolve(Some(database)).await?;
+        let sql = bi_gateway::indexes_sql(scope(&schema), table);
+        Ok(bi_gateway::indexes_from_result(&self.run_sql(database_id, schema.as_deref(), &sql, None).await?))
     }
 
-    pub async fn table_ddl(&self, schema: &str, table: &str) -> Result<String, String> {
-        let sql = bi_gateway::table_ddl_sql(SchemaScope::Named(schema), table);
-        let result = self.run_sql(Some(schema), &sql, None).await?;
+    pub async fn table_ddl(&self, database: &str, table: &str) -> Result<String, String> {
+        let (database_id, schema) = self.resolve(Some(database)).await?;
+        let sql = bi_gateway::table_ddl_sql(scope(&schema), table);
+        let result = self.run_sql(database_id, schema.as_deref(), &sql, None).await?;
         bi_gateway::ddl_from_result(&result, table).map_err(|error| format!("Superset: {error}"))
     }
 
-    async fn run_sql(&self, schema: Option<&str>, sql: &str, max_rows: Option<usize>) -> Result<QueryResult, String> {
+    async fn schemas(&self, database_id: u64) -> Result<Vec<String>, String> {
+        let value = self.api(Method::GET, &format!("/api/v1/database/{database_id}/schemas/"), None).await?;
+        Ok(value
+            .get("result")
+            .and_then(Value::as_array)
+            .map(|schemas| schemas.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default())
+    }
+
+    /// `(id, name)` of the MySQL-engine databases the account can see; `limit`
+    /// stops after the first page of that size (connection test).
+    async fn list_superset_databases(&self, limit: Option<usize>) -> Result<Vec<(u64, String)>, String> {
+        let page_size = limit.unwrap_or(DATABASE_PAGE_SIZE);
+        let mut databases = Vec::new();
+        for page in 0.. {
+            let path = format!("/api/v1/database/?q=(page:{page},page_size:{page_size})");
+            let value = self.api(Method::GET, &path, None).await?;
+            let items = value.get("result").and_then(Value::as_array).cloned().unwrap_or_default();
+            let count = value.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
+            databases.extend(items.iter().filter_map(superset_database_entry));
+            let fetched = (page + 1) * page_size;
+            if limit.is_some() || items.len() < page_size || fetched >= count {
+                break;
+            }
+        }
+        Ok(databases)
+    }
+
+    async fn refresh_nodes(&self) -> Result<Vec<DatabaseNode>, String> {
+        let nodes = match self.fixed_database_id {
+            Some(database_id) => self
+                .schemas(database_id)
+                .await?
+                .into_iter()
+                .map(|schema| DatabaseNode { name: schema.clone(), database_id, schema: Some(schema) })
+                .collect(),
+            None => {
+                let databases = self.list_superset_databases(None).await?;
+                let schema_lists = futures::future::join_all(
+                    databases.iter().map(|(database_id, _)| self.schemas(*database_id)),
+                )
+                .await;
+                let mut nodes = Vec::new();
+                let mut first_error = None;
+                for ((database_id, name), schemas) in databases.iter().zip(schema_lists) {
+                    match schemas {
+                        Ok(schemas) => nodes.extend(schemas.into_iter().map(|schema| DatabaseNode {
+                            name: format!("{name}/{schema}"),
+                            database_id: *database_id,
+                            schema: Some(schema),
+                        })),
+                        Err(error) => {
+                            first_error.get_or_insert(error);
+                        }
+                    }
+                }
+                if nodes.is_empty() {
+                    if let Some(error) = first_error {
+                        return Err(error);
+                    }
+                }
+                bi_gateway::dedupe_node_names(&mut nodes);
+                nodes
+            }
+        };
+        *self.nodes.lock().await = Some(nodes.clone());
+        Ok(nodes)
+    }
+
+    /// Superset database id and SQL Lab schema for a DBX database name.
+    async fn resolve(&self, database: Option<&str>) -> Result<(u64, Option<String>), String> {
+        let name = database.map(str::trim).filter(|name| !name.is_empty());
+        if let Some(database_id) = self.fixed_database_id {
+            return Ok((database_id, name.map(str::to_string)));
+        }
+        let name = name.ok_or_else(|| "Select a Superset database first".to_string())?;
+        let cached = self.nodes.lock().await.clone();
+        let nodes = match cached {
+            Some(nodes) if bi_gateway::find_node(&nodes, name).is_some() => nodes,
+            _ => self.refresh_nodes().await?,
+        };
+        bi_gateway::find_node(&nodes, name)
+            .map(|node| (node.database_id, node.schema.clone()))
+            .ok_or_else(|| format!("Superset database '{name}' was not found"))
+    }
+
+    async fn run_sql(
+        &self,
+        database_id: u64,
+        schema: Option<&str>,
+        sql: &str,
+        max_rows: Option<usize>,
+    ) -> Result<QueryResult, String> {
         let started = Instant::now();
         let limit = max_rows.unwrap_or(crate::execution::MAX_ROWS).max(1);
         let body = json!({
-            "database_id": self.database_id,
+            "database_id": database_id,
             "schema": schema.filter(|schema| !schema.is_empty()),
             "sql": sql,
             "runAsync": false,
@@ -332,6 +431,18 @@ impl SupersetClient {
     }
 }
 
+fn scope(schema: &Option<String>) -> SchemaScope<'_> {
+    schema.as_deref().filter(|schema| !schema.is_empty()).map_or(SchemaScope::Current, SchemaScope::Named)
+}
+
+fn superset_database_entry(item: &Value) -> Option<(u64, String)> {
+    let backend = item.get("backend").and_then(Value::as_str).unwrap_or_default();
+    if !SUPPORTED_BACKENDS.contains(&backend) {
+        return None;
+    }
+    Some((item.get("id").and_then(Value::as_u64)?, item.get("database_name").and_then(Value::as_str)?.to_string()))
+}
+
 async fn read_json(response: reqwest::Response) -> Result<(StatusCode, Value), ApiFailure> {
     let status = response.status();
     let text =
@@ -455,5 +566,15 @@ mod tests {
         assert_eq!(normalize_site_url("superset.example.dev/").unwrap(), "https://superset.example.dev");
         assert_eq!(normalize_site_url("http://10.0.0.2:8088").unwrap(), "http://10.0.0.2:8088");
         assert!(normalize_site_url("").is_err());
+    }
+
+    #[test]
+    fn database_entries_keep_mysql_backends() {
+        assert_eq!(
+            superset_database_entry(&json!({ "id": 23, "database_name": "fi", "backend": "mysql" })),
+            Some((23, "fi".to_string()))
+        );
+        assert_eq!(superset_database_entry(&json!({ "id": 5, "database_name": "pg", "backend": "postgresql" })), None);
+        assert_eq!(superset_database_entry(&json!({ "id": 6, "backend": "mysql" })), None);
     }
 }
