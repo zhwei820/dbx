@@ -16502,7 +16502,7 @@ function buildExtractorContextItems(destination: "copy" | "export" = "copy"): Co
 function defaultCopyPreferenceContextItem(): ContextMenuItem {
   const preference = selectedCopyPreference.value;
   const extractorOptions = preference === "sql-inserts" ? sqlInsertExtractorOptions(settingsStore.editorSettings.dataGridExtractorOptions.sql.primaryKeyMode) : undefined;
-  const disabled = preference === "smart" ? !canCopyWithExtractor("raw", extractorOptions) && !canCopyWithExtractor("tsv", extractorOptions) : !canCopyWithExtractor(preference, extractorOptions);
+  const disabled = () => (preference === "smart" ? !canCopyWithExtractor("raw", extractorOptions) && !canCopyWithExtractor("tsv", extractorOptions) : !canCopyWithExtractor(preference, extractorOptions));
   return {
     label: preference === "sql-in-list" ? t("grid.copySelectedValuesInList") : defaultCopyPreferenceLabel.value,
     action: () => void copyWithPreference(preference, extractorOptions),
@@ -16522,7 +16522,7 @@ function copySubmenu(): ContextMenuItem {
       label: t("grid.copyExtractorAdvancedCopy"),
       icon: Copy,
       action: openAdvancedCopy,
-      disabled: !copyPreferenceMenuItems.value.some((item) => !item.disabled && canCopyAdvancedFormat(item.value)),
+      disabled: () => !copyPreferenceMenuItems.value.some((item) => !item.disabled && canCopyAdvancedFormat(item.value)),
     },
     defaultCopyPreferenceContextItem(),
   ];
@@ -16530,7 +16530,7 @@ function copySubmenu(): ContextMenuItem {
     items.push({
       label: t("grid.copyExtractorWithHeaders", { format: t("grid.copyExtractorSmart") }),
       action: () => void copyWithExtractor("tsv-with-headers"),
-      disabled: !canCopyWithExtractor("tsv-with-headers"),
+      disabled: () => !canCopyWithExtractor("tsv-with-headers"),
     });
   }
   items.push({ label: "", separator: true });
@@ -16546,7 +16546,7 @@ function copySubmenu(): ContextMenuItem {
     items.push({
       label: t("grid.copySelectedValuesInList"),
       action: () => void copyWithExtractor("sql-in-list"),
-      disabled: !canCopyWithExtractor("sql-in-list"),
+      disabled: () => !canCopyWithExtractor("sql-in-list"),
     });
   }
   items.push({ label: "", separator: true });
