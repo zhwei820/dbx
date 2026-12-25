@@ -2313,7 +2313,8 @@ async fn test_connection_with_info_impl(
                 }
                 DatabaseType::Metabase => {
                     let http_proxy = clickhouse_http_proxy(runtime_proxy.as_ref())?;
-                    db::metabase_driver::connect_with_proxy(&config, http_proxy, connect_timeout).await?;
+                    let token_store = Some(state.metabase_token_store());
+                    db::metabase_driver::connect_with_proxy(&config, http_proxy, connect_timeout, token_store).await?;
                     Ok("Connection successful".to_string())
                 }
                 DatabaseType::Superset => {
@@ -2957,8 +2958,10 @@ async fn connect_db_inner(
             }
             DatabaseType::Metabase => {
                 let http_proxy = clickhouse_http_proxy(runtime_proxy.as_ref())?;
+                let token_store = Some(state.metabase_token_store());
                 PoolKind::Metabase(
-                    db::metabase_driver::connect_with_proxy(&db_config, http_proxy, connect_timeout).await?,
+                    db::metabase_driver::connect_with_proxy(&db_config, http_proxy, connect_timeout, token_store)
+                        .await?,
                 )
             }
             DatabaseType::Superset => {

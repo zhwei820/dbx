@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use futures::future::BoxFuture;
 use log::warn;
 use rusqlite::{
     params, params_from_iter, types::Value, Connection, DatabaseName, OpenFlags, OptionalExtension, ToSql, Transaction,
@@ -41,6 +42,7 @@ use crate::history::{
     HistoryConnectionFilter, HistoryConnectionOption, HistoryCursor, HistoryDatabaseFilter, HistoryEntry,
     HistorySearchRequest, HistorySearchResult, MAX_HISTORY,
 };
+use crate::metabase_oauth::{latest_password, MetabaseTokenSet, MetabaseTokenStore};
 use crate::models::connection::{
     ConnectionConfig, DatabaseConnectionInfo, DatabaseType, OracleConnectVariant, TransportLayerConfig,
 };
@@ -7663,6 +7665,10 @@ fn persist_connection_in_tx(
         .map_err(|e| e.to_string())?;
 
     if config.save_password {
+        if config.db_type == DatabaseType::Metabase {
+            let stored = secret_in_tx(tx, codec, &config.id, "password")?;
+            config.password = latest_password(&config.password, stored.as_deref());
+        }
         persist_secret_in_tx(tx, codec, &config.id, "password", &config.password)?;
     } else {
         // "Don't save password": write an empty value, which persist_secret_in_tx
@@ -10663,6 +10669,88 @@ impl Storage {
             tokio::fs::rename(&path, data_dir.join("sidebar_layout.json.bak")).await.map_err(|e| e.to_string())?;
         }
         Ok(())
+    }
+}
+
+fn secret_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    codec: &SecretCodec,
+    connection_id: &str,
+    key: &str,
+) -> Result<Option<String>, String> {
+    let encrypted: Option<Option<String>> = tx
+        .query_row(
+            "SELECT secret_enc FROM connection_secrets WHERE connection_id = ?1 AND key = ?2",
+            params![connection_id, key],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(encrypted) = encrypted.flatten().filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    match codec.decrypt(connection_id, key, &encrypted) {
+        Ok(secret) => Ok(Some(secret)),
+        Err(error) => {
+            // An unreadable old secret must not block saving its replacement.
+            warn!("Stored secret '{key}' of connection '{connection_id}' is unreadable: {error}");
+            Ok(None)
+        }
+    }
+}
+
+/// Saved Metabase connections (id, token set) that use this sign-in; duplicated
+/// connections share one.
+fn metabase_sign_ins_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    codec: &SecretCodec,
+    client_id: &str,
+) -> Result<Vec<(String, MetabaseTokenSet)>, String> {
+    let mut statement = tx
+        .prepare(
+            "SELECT id FROM connections WHERE json_valid(config_json) \
+             AND json_extract(config_json, '$.db_type') = 'metabase'",
+        )
+        .map_err(|e| e.to_string())?;
+    let ids = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+        .map_err(|e| e.to_string())?;
+    let mut sign_ins = Vec::new();
+    for id in ids {
+        let tokens = secret_in_tx(tx, codec, &id, "password")?
+            .and_then(|password| MetabaseTokenSet::from_password(&password).ok())
+            .filter(|tokens| tokens.client_id == client_id);
+        sign_ins.extend(tokens.map(|tokens| (id, tokens)));
+    }
+    Ok(sign_ins)
+}
+
+impl MetabaseTokenStore for Storage {
+    fn load(&self, client_id: String) -> BoxFuture<'_, Result<Option<MetabaseTokenSet>, String>> {
+        Box::pin(async move {
+            let codec = self.secret_codec_for_write(false).await?;
+            self.with_conn(move |conn| {
+                let tx = conn.transaction().map_err(|e| e.to_string())?;
+                let sign_ins = metabase_sign_ins_in_tx(&tx, &codec, &client_id)?;
+                Ok(sign_ins.into_iter().map(|(_, tokens)| tokens).max_by_key(|tokens| tokens.expires_at))
+            })
+            .await
+        })
+    }
+
+    fn save(&self, tokens: MetabaseTokenSet) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            let codec = self.secret_codec_for_write(false).await?;
+            self.with_conn(move |conn| {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+                for (id, _) in metabase_sign_ins_in_tx(&tx, &codec, &tokens.client_id)? {
+                    persist_secret_in_tx(&tx, &codec, &id, "password", &tokens.to_password())?;
+                }
+                tx.commit().map_err(|e| e.to_string())
+            })
+            .await
+        })
     }
 }
 
@@ -15283,6 +15371,39 @@ mod tests {
         storage.set_secret("rabbit", super::MQ_MANAGEMENT_PASSWORD_KEY, "old").await.unwrap();
         storage.save_connections(&[loaded]).await.unwrap();
         assert!(storage.get_secret("rabbit", super::MQ_MANAGEMENT_PASSWORD_KEY).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn refreshed_metabase_tokens_are_saved_and_survive_outdated_list_saves() {
+        let dir = temp_data_dir("metabase-token-refresh");
+        let storage = Storage::open(&dir.join("storage.db")).await.unwrap();
+        let tokens = |client_id: &str, access_token: &str, expires_at| MetabaseTokenSet {
+            client_id: client_id.into(),
+            access_token: access_token.into(),
+            refresh_token: Some(format!("refresh-{access_token}")),
+            expires_at: Some(expires_at),
+            ..Default::default()
+        };
+        let config = |id: &str, tokens: &MetabaseTokenSet| -> ConnectionConfig {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": id, "db_type": "metabase", "host": "https://metabase.example.com", "port": 443,
+                "username": "", "password": tokens.to_password(),
+            }))
+            .unwrap()
+        };
+        let old = tokens("storage-cid", "old", 100);
+        let other = tokens("storage-cid-other", "other", 100);
+        let outdated = [config("a", &old), config("copy", &old), config("other", &other)];
+        storage.save_connections(&outdated).await.unwrap();
+
+        let new = tokens("storage-cid", "new", 200);
+        MetabaseTokenStore::save(&storage, new.clone()).await.unwrap();
+        assert_eq!(storage.load("storage-cid".into()).await.unwrap(), Some(new.clone()));
+        storage.save_connections(&outdated).await.unwrap();
+
+        for (id, expected) in [("a", &new), ("copy", &new), ("other", &other)] {
+            assert_eq!(storage.get_secret(id, "password").await.unwrap(), Some(expected.to_password()));
+        }
     }
 
     #[tokio::test]

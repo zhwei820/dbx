@@ -2547,6 +2547,10 @@ impl AppState {
         *self.salesforce_browser_opener.write().expect("Salesforce browser opener lock poisoned") = Some(opener);
     }
 
+    pub fn metabase_token_store(&self) -> Arc<dyn crate::metabase_oauth::MetabaseTokenStore> {
+        Arc::new(self.storage.clone())
+    }
+
     pub fn salesforce_browser_opener(&self) -> Option<SfBrowserOpener> {
         self.salesforce_browser_opener.read().expect("Salesforce browser opener lock poisoned").clone()
     }
@@ -4465,8 +4469,10 @@ impl AppState {
             }
             DatabaseType::Metabase => {
                 let http_proxy = clickhouse_http_proxy(runtime_proxy.as_ref())?;
+                let token_store = Some(self.metabase_token_store());
                 PoolKind::Metabase(
-                    db::metabase_driver::connect_with_proxy(&db_config, http_proxy, connect_timeout).await?,
+                    db::metabase_driver::connect_with_proxy(&db_config, http_proxy, connect_timeout, token_store)
+                        .await?,
                 )
             }
             DatabaseType::Superset => {

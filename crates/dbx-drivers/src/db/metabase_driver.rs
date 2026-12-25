@@ -24,7 +24,7 @@ use tokio::sync::Mutex;
 
 use super::bi_gateway::{self, cell_string, excerpt, DatabaseNode, SchemaScope};
 use super::{apply_http_proxy, http_client_builder, json_value_for_js, parse_proxy_url_params, with_connection_timeout};
-use crate::metabase_oauth::{self, MetabaseTokenSet};
+use crate::metabase_oauth::{self, MetabaseTokenSet, MetabaseTokenStore, SharedTokens};
 use crate::models::connection::ConnectionConfig;
 use crate::types::{ColumnInfo, DatabaseInfo, IndexInfo, QueryResult, TableInfo};
 
@@ -41,7 +41,8 @@ pub struct MetabaseClient {
     mcp_url: String,
     fixed_database_id: Option<u64>,
     nodes: Arc<Mutex<Option<Vec<DatabaseNode>>>>,
-    tokens: Arc<Mutex<MetabaseTokenSet>>,
+    tokens: Arc<SharedTokens>,
+    token_store: Option<Arc<dyn MetabaseTokenStore>>,
     session: Arc<Mutex<Option<McpSession>>>,
     next_id: Arc<AtomicU64>,
 }
@@ -72,6 +73,7 @@ pub fn client_from_config(
     config: &ConnectionConfig,
     proxy: Option<reqwest::Proxy>,
     timeout: Duration,
+    token_store: Option<Arc<dyn MetabaseTokenStore>>,
 ) -> Result<MetabaseClient, String> {
     let site_url = metabase_oauth::normalize_site_url(&config.host)?;
     let fixed_database_id =
@@ -93,7 +95,8 @@ pub fn client_from_config(
         mcp_url,
         fixed_database_id,
         nodes: Arc::new(Mutex::new(None)),
-        tokens: Arc::new(Mutex::new(tokens)),
+        tokens: SharedTokens::for_sign_in(tokens),
+        token_store,
         session: Arc::new(Mutex::new(None)),
         next_id: Arc::new(AtomicU64::new(1)),
     })
@@ -103,8 +106,9 @@ pub async fn connect_with_proxy(
     config: &ConnectionConfig,
     proxy: Option<reqwest::Proxy>,
     timeout: Duration,
+    token_store: Option<Arc<dyn MetabaseTokenStore>>,
 ) -> Result<MetabaseClient, String> {
-    let client = client_from_config(config, proxy, timeout)?;
+    let client = client_from_config(config, proxy, timeout, token_store)?;
     test_connection(&client, timeout).await?;
     Ok(client)
 }
@@ -226,10 +230,7 @@ impl MetabaseClient {
     async fn rest_get(&self, path: &str) -> Result<Value, String> {
         let mut refreshed = false;
         loop {
-            if self.tokens.lock().await.is_expired() {
-                self.refresh_tokens().await?;
-            }
-            let access_token = self.tokens.lock().await.access_token.clone();
+            let access_token = self.fresh_access_token().await?;
             let response = self
                 .http
                 .get(format!("{}{path}", self.site_url))
@@ -242,7 +243,7 @@ impl MetabaseClient {
                 response.text().await.map_err(|error| format!("Metabase response read failed: {error}"))?;
             if status == StatusCode::UNAUTHORIZED && !refreshed {
                 refreshed = true;
-                self.refresh_tokens().await?;
+                self.refresh_tokens(&access_token).await?;
                 continue;
             }
             if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
@@ -269,11 +270,12 @@ impl MetabaseClient {
         let mut refreshed = false;
         let mut reinitialized = false;
         loop {
-            match self.request_in_session("tools/call", params.clone()).await {
+            let access_token = self.fresh_access_token().await?;
+            match self.request_in_session("tools/call", params.clone(), &access_token).await {
                 Ok(result) => return tool_result_payload(result),
                 Err(RpcFailure::Unauthorized) if !refreshed => {
                     refreshed = true;
-                    self.refresh_tokens().await?;
+                    self.refresh_tokens(&access_token).await?;
                     *self.session.lock().await = None;
                 }
                 Err(RpcFailure::SessionExpired) if !reinitialized => {
@@ -289,15 +291,17 @@ impl MetabaseClient {
         }
     }
 
-    async fn request_in_session(&self, method: &str, params: Value) -> Result<Value, RpcFailure> {
-        if self.tokens.lock().await.is_expired() {
-            self.refresh_tokens().await.map_err(RpcFailure::Other)?;
-        }
-        let session = self.ensure_session().await?;
-        self.rpc(method, params, Some(&session)).await.map(|(value, _)| value)
+    async fn request_in_session(
+        &self,
+        method: &str,
+        params: Value,
+        access_token: &str,
+    ) -> Result<Value, RpcFailure> {
+        let session = self.ensure_session(access_token).await?;
+        self.rpc(method, params, Some(&session), access_token).await.map(|(value, _)| value)
     }
 
-    async fn ensure_session(&self) -> Result<McpSession, RpcFailure> {
+    async fn ensure_session(&self, access_token: &str) -> Result<McpSession, RpcFailure> {
         let mut guard = self.session.lock().await;
         if let Some(session) = guard.as_ref() {
             return Ok(session.clone());
@@ -307,19 +311,26 @@ impl MetabaseClient {
             "capabilities": {},
             "clientInfo": { "name": "dbx", "version": env!("CARGO_PKG_VERSION") },
         });
-        let (result, session_id) = self.rpc("initialize", params, None).await?;
+        let (result, session_id) = self.rpc("initialize", params, None, access_token).await?;
         let protocol_version =
             result.get("protocolVersion").and_then(Value::as_str).unwrap_or(MCP_PROTOCOL_VERSION).to_string();
         let session = McpSession { id: session_id, protocol_version };
-        self.notify("notifications/initialized", &session).await?;
+        self.notify("notifications/initialized", &session, access_token).await?;
         *guard = Some(session.clone());
         Ok(session)
     }
 
-    async fn refresh_tokens(&self) -> Result<(), String> {
-        let mut tokens = self.tokens.lock().await;
-        *tokens = metabase_oauth::refresh(&self.site_url, &tokens).await?;
-        Ok(())
+    async fn fresh_access_token(&self) -> Result<String, String> {
+        let tokens = self.tokens.current();
+        if !tokens.is_expired() {
+            return Ok(tokens.access_token);
+        }
+        self.refresh_tokens(&tokens.access_token).await?;
+        Ok(self.tokens.current().access_token)
+    }
+
+    async fn refresh_tokens(&self, stale_access_token: &str) -> Result<(), String> {
+        self.tokens.refresh(&self.site_url, stale_access_token, self.token_store.clone()).await
     }
 
     fn post(&self, body: &Value, session: Option<&McpSession>, access_token: &str) -> reqwest::RequestBuilder {
@@ -338,11 +349,10 @@ impl MetabaseClient {
         request
     }
 
-    async fn notify(&self, method: &str, session: &McpSession) -> Result<(), RpcFailure> {
-        let access_token = self.tokens.lock().await.access_token.clone();
+    async fn notify(&self, method: &str, session: &McpSession, access_token: &str) -> Result<(), RpcFailure> {
         let body = json!({ "jsonrpc": "2.0", "method": method });
         let response = self
-            .post(&body, Some(session), &access_token)
+            .post(&body, Some(session), access_token)
             .send()
             .await
             .map_err(|error| RpcFailure::Other(format!("Metabase MCP request failed: {error}")))?;
@@ -356,12 +366,12 @@ impl MetabaseClient {
         method: &str,
         params: Value,
         session: Option<&McpSession>,
+        access_token: &str,
     ) -> Result<(Value, Option<String>), RpcFailure> {
-        let access_token = self.tokens.lock().await.access_token.clone();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let body = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         let response = self
-            .post(&body, session, &access_token)
+            .post(&body, session, access_token)
             .send()
             .await
             .map_err(|error| RpcFailure::Other(format!("Metabase MCP request failed: {error}")))?;

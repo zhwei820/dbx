@@ -8,12 +8,16 @@
 //!
 //! The resulting [`MetabaseTokenSet`] is stored as JSON in the connection's
 //! `password` field, so it rides the existing per-connection secret storage.
-//! A refresh token rotated by the server is kept in memory only: after an app
-//! restart an invalidated refresh token surfaces as "sign in again".
+//! Metabase rotates the refresh token on every refresh and answers a replaced
+//! one with `invalid_request`, so all clients of one sign-in share a single
+//! [`SharedTokens`] and every refresh is written back via [`MetabaseTokenStore`].
 
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use futures::future::BoxFuture;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -73,6 +77,118 @@ impl MetabaseTokenSet {
     pub fn is_expired(&self) -> bool {
         self.expires_at.is_some_and(|expires_at| unix_now() + EXPIRY_SKEW_SECS >= expires_at)
     }
+}
+
+/// Durable copy of the token sets, addressed by OAuth client id (unique per
+/// browser login).
+pub trait MetabaseTokenStore: Send + Sync {
+    fn load(&self, client_id: String) -> BoxFuture<'_, Result<Option<MetabaseTokenSet>, String>>;
+    fn save(&self, tokens: MetabaseTokenSet) -> BoxFuture<'_, Result<(), String>>;
+}
+
+/// The live token set of one browser login.
+pub struct SharedTokens {
+    current: Mutex<MetabaseTokenSet>,
+    refreshing: tokio::sync::Mutex<()>,
+}
+
+static SHARED_TOKENS: LazyLock<Mutex<HashMap<String, Arc<SharedTokens>>>> = LazyLock::new(Default::default);
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl SharedTokens {
+    /// The shared entry for this sign-in. `tokens` may be an outdated copy from
+    /// a saved config; it only wins when it expires later than the known set.
+    pub fn for_sign_in(tokens: MetabaseTokenSet) -> Arc<Self> {
+        let mut registry = lock(&SHARED_TOKENS);
+        if let Some(shared) = registry.get(&tokens.client_id) {
+            shared.adopt_if_newer(tokens);
+            return shared.clone();
+        }
+        let client_id = tokens.client_id.clone();
+        let shared = Arc::new(Self { current: Mutex::new(tokens), refreshing: Default::default() });
+        registry.insert(client_id, shared.clone());
+        shared
+    }
+
+    pub fn current(&self) -> MetabaseTokenSet {
+        lock(&self.current).clone()
+    }
+
+    fn adopt_if_newer(&self, tokens: MetabaseTokenSet) -> bool {
+        let mut current = lock(&self.current);
+        let newer = tokens.expires_at > current.expires_at;
+        if newer {
+            *current = tokens;
+        }
+        newer
+    }
+
+    /// Replaces the token set whose access token was `stale_access_token`;
+    /// a no-op when another caller already did.
+    ///
+    /// Runs detached: once the server has rotated the refresh token, a caller
+    /// timing out must not lose the replacement.
+    pub async fn refresh(
+        self: &Arc<Self>,
+        site_url: &str,
+        stale_access_token: &str,
+        store: Option<Arc<dyn MetabaseTokenStore>>,
+    ) -> Result<(), String> {
+        let (shared, site_url, stale) = (self.clone(), site_url.to_string(), stale_access_token.to_string());
+        tokio::spawn(async move { shared.refresh_inner(&site_url, &stale, store.as_deref()).await })
+            .await
+            .map_err(|error| oauth_error(format!("token refresh was interrupted: {error}")))?
+    }
+
+    async fn refresh_inner(
+        &self,
+        site_url: &str,
+        stale_access_token: &str,
+        store: Option<&dyn MetabaseTokenStore>,
+    ) -> Result<(), String> {
+        let _refreshing = self.refreshing.lock().await;
+        let tokens = self.current();
+        if tokens.access_token != stale_access_token {
+            return Ok(());
+        }
+        if let Some(store) = store {
+            // Another DBX process (e.g. the MCP server) may have refreshed already.
+            match store.load(tokens.client_id.clone()).await {
+                Ok(Some(stored)) if !stored.is_expired() && self.adopt_if_newer(stored.clone()) => return Ok(()),
+                Ok(_) => {}
+                Err(error) => log::warn!("Metabase: could not read the saved sign-in before refreshing: {error}"),
+            }
+        }
+        let refreshed = refresh(site_url, &self.current()).await?;
+        *lock(&self.current) = refreshed.clone();
+        if let Some(store) = store {
+            if let Err(error) = store.save(refreshed).await {
+                log::warn!("Metabase: refreshed sign-in could not be saved; it will be lost on restart: {error}");
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The most recent token set among a `password` about to be saved, the one
+/// already `stored`, and the live one. Saves submit whatever the UI loaded
+/// earlier, which may predate a refresh.
+pub fn latest_password(password: &str, stored: Option<&str>) -> String {
+    let Ok(submitted) = MetabaseTokenSet::from_password(password) else {
+        return password.to_string();
+    };
+    let live = lock(&SHARED_TOKENS).get(&submitted.client_id).map(|shared| shared.current());
+    let stored = stored.and_then(|stored| MetabaseTokenSet::from_password(stored).ok());
+    let mut latest = submitted;
+    for known in [stored, live].into_iter().flatten() {
+        if known.client_id == latest.client_id && known.expires_at >= latest.expires_at {
+            latest = known;
+        }
+    }
+    latest.to_password()
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -216,7 +332,7 @@ pub async fn authorize_with_browser(site_url: &str, opener: &SfBrowserOpener) ->
 
 /// Exchanges the refresh token. Keeps the old refresh token when the server
 /// does not rotate it.
-pub async fn refresh(site_url: &str, tokens: &MetabaseTokenSet) -> Result<MetabaseTokenSet, String> {
+async fn refresh(site_url: &str, tokens: &MetabaseTokenSet) -> Result<MetabaseTokenSet, String> {
     let refresh_token = tokens
         .refresh_token
         .clone()
@@ -257,6 +373,7 @@ async fn post_token_form(
         return Ok(value);
     }
     let error = value.get("error").and_then(Value::as_str).unwrap_or_default();
+    log::warn!("Metabase OAuth: token endpoint returned HTTP {status}, error '{error}'");
     if error.is_empty() {
         return Err(oauth_error(format!("token endpoint returned HTTP {status}: {}", excerpt(&text))));
     }
@@ -414,6 +531,130 @@ mod tests {
         assert_eq!(tokens.refresh_token.as_deref(), Some("old-refresh"));
         assert!(!tokens.is_expired());
         assert!(token_set_from_value(&serde_json::json!({}), "cid".into(), None, None).is_err());
+    }
+
+    fn token_set(client_id: &str, access_token: &str, expires_at: u64) -> MetabaseTokenSet {
+        MetabaseTokenSet {
+            client_id: client_id.into(),
+            client_secret: None,
+            access_token: access_token.into(),
+            refresh_token: Some(format!("refresh-{access_token}")),
+            expires_at: Some(expires_at),
+        }
+    }
+
+    #[test]
+    fn clients_of_one_sign_in_share_the_newest_tokens() {
+        let first = SharedTokens::for_sign_in(token_set("shared-cid", "new", 200));
+        let second = SharedTokens::for_sign_in(token_set("shared-cid", "old", 100));
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(second.current().access_token, "new");
+        SharedTokens::for_sign_in(token_set("shared-cid", "newer", 300));
+        assert_eq!(first.current().access_token, "newer");
+    }
+
+    #[test]
+    fn saving_an_outdated_password_keeps_the_newest_tokens() {
+        let old = token_set("save-cid", "old", 100).to_password();
+        let new = token_set("save-cid", "new", 200).to_password();
+        assert_eq!(latest_password(&old, Some(&new)), new);
+        assert_eq!(latest_password(&new, Some(&old)), new);
+        let other_login = token_set("save-cid-2", "other", 50).to_password();
+        assert_eq!(latest_password(&other_login, Some(&new)), other_login);
+        assert_eq!(latest_password("", Some(&new)), "");
+        SharedTokens::for_sign_in(token_set("save-cid", "live", 300));
+        assert_eq!(latest_password(&old, None), token_set("save-cid", "live", 300).to_password());
+    }
+
+    #[derive(Default)]
+    struct MemoryStore(Mutex<Option<MetabaseTokenSet>>);
+
+    impl MetabaseTokenStore for MemoryStore {
+        fn load(&self, _client_id: String) -> BoxFuture<'_, Result<Option<MetabaseTokenSet>, String>> {
+            Box::pin(async { Ok(lock(&self.0).clone()) })
+        }
+        fn save(&self, tokens: MetabaseTokenSet) -> BoxFuture<'_, Result<(), String>> {
+            Box::pin(async move {
+                *lock(&self.0) = Some(tokens);
+                Ok(())
+            })
+        }
+    }
+
+    /// Serves discovery and a token endpoint that, like Metabase, accepts each
+    /// refresh token once.
+    async fn rotating_server() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let site_url = format!("http://{}", listener.local_addr().unwrap());
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (base, refreshes) = (site_url.clone(), count.clone());
+        tokio::spawn(async move {
+            let mut valid = "refresh-a0".to_string();
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = String::new();
+                let mut chunk = [0_u8; 4096];
+                loop {
+                    let read = stream.read(&mut chunk).await.unwrap();
+                    request.push_str(&String::from_utf8_lossy(&chunk[..read]));
+                    let complete = request.starts_with("GET") && request.contains("\r\n\r\n");
+                    if read == 0 || complete || request.contains("resource=") {
+                        break;
+                    }
+                }
+                let (status, body) = if request.starts_with("GET") {
+                    let body = serde_json::json!({
+                        "authorization_endpoint": format!("{base}/authorize"),
+                        "token_endpoint": format!("{base}/token"),
+                    });
+                    ("200 OK", body)
+                } else if request.contains(&format!("refresh_token={valid}&")) {
+                    let next = refreshes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                    valid = format!("refresh-a{next}");
+                    let body = serde_json::json!({
+                        "access_token": format!("a{next}"), "refresh_token": valid, "expires_in": 3600,
+                    });
+                    ("200 OK", body)
+                } else {
+                    ("400 Bad Request", serde_json::json!({ "error": "invalid_request" }))
+                };
+                let body = body.to_string();
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        (site_url, count)
+    }
+
+    #[tokio::test]
+    async fn concurrent_refreshes_rotate_once_and_are_saved() {
+        let (site_url, refreshes) = rotating_server().await;
+        let store = Arc::new(MemoryStore::default());
+        let saved = token_set("rotate-cid", "a0", 1);
+        let pool = SharedTokens::for_sign_in(saved.clone());
+        let probe = SharedTokens::for_sign_in(saved);
+        let (first, second) = tokio::join!(
+            pool.refresh(&site_url, "a0", Some(store.clone())),
+            probe.refresh(&site_url, "a0", Some(store.clone())),
+        );
+        first.unwrap();
+        second.unwrap();
+        assert_eq!(refreshes.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(probe.current().access_token, "a1");
+        assert_eq!(lock(&store.0).as_ref().unwrap().refresh_token.as_deref(), Some("refresh-a1"));
+        pool.refresh(&site_url, "a1", Some(store.clone())).await.unwrap();
+        assert_eq!(lock(&store.0).as_ref().unwrap().access_token, "a2");
+    }
+
+    #[tokio::test]
+    async fn refresh_adopts_tokens_saved_by_another_process() {
+        let store = Arc::new(MemoryStore(Mutex::new(Some(token_set("adopt-cid", "b1", unix_now() + 3600)))));
+        let shared = SharedTokens::for_sign_in(token_set("adopt-cid", "b0", 1));
+        shared.refresh("http://127.0.0.1:1", "b0", Some(store)).await.unwrap();
+        assert_eq!(shared.current().access_token, "b1");
     }
 
     #[test]
